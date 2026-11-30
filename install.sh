@@ -1,13 +1,23 @@
 #!/bin/bash
-set -e
+echo "¿Qué versión de BlogNet deseas instalar?"
+echo "1) Alpha (Tkinter - Clásica)"
+echo "2) Beta (PyQt6 - Nueva interfaz)"
+read -p "Opción [1 o 2]: " opcion
 
-echo "Installing BlogNet..."
+if [ "$opcion" == "2" ]; then
+    CARPETA="beta"
+    COMANDO="python main.py"
+    DEPS="PyQt6 librats Pillow ebooklib"
+else
+    CARPETA="alpha"
+    COMANDO="python blog_p2p_gui.py"
+    DEPS="librats Pillow ebooklib"
+fi
 
-# 1. Install system dependencies
+echo "Instalando BlogNet ($CARPETA)..."
 sudo apt update
 sudo apt install -y python3 python3-venv python3-tk git
 
-# 2. Clone the repository to /opt/blognet
 sudo mkdir -p /opt/blognet
 sudo chown $USER /opt/blognet
 
@@ -18,19 +28,19 @@ else
     cd /opt/blognet
 fi
 
-# 3. Set up Python virtual environment
+cd $CARPETA
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install pillow librats ebooklib pynacl pythontorrentdht
+pip install $DEPS
 
-# 4. Create the executable launcher
-sudo tee /usr/local/bin/blognet > /dev/null << 'EOF'
+# Crear lanzador
+sudo tee /usr/local/bin/blognet > /dev/null << EOF
 #!/bin/bash
-cd /opt/blognet
+cd /opt/blognet/$CARPETA
 source .venv/bin/activate
-python3 blog_p2p_gui.py "$@"
+$COMANDO "\$@"
 EOF
 sudo chmod +x /usr/local/bin/blognet
 
-echo "Success! You can now run 'blognet' from anywhere."
+echo "¡Listo! Ejecuta 'blognet' desde la terminal."

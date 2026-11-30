@@ -1,4 +1,4 @@
-name: Build Windows Executable
+name: Build Windows Executable Beta
 
 on:
   push:
@@ -15,20 +15,20 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
-        python-version: '3.10' # Versión estable y compatible con PyInstaller
+        python-version: '3.10'
 
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install pyinstaller pillow librats ebooklib pynacl pythontorrentdht
+        pip install pyinstaller PyQt6 pillow librats ebooklib pynacl qtawesome
 
     - name: Build with PyInstaller
       run: |
-        $RATS_DLL = python -c "import librats_py, os; print(os.path.join(os.path.dirname(librats_py.__file__), 'rats.dll'))"
-        pyinstaller --onefile --windowed --name BlogNet --hidden-import nacl --hidden-import btpydht --hidden-import _cffi_backend --collect-all nacl --collect-all btpydht --add-binary "$RATS_DLL;." blog_p2p_gui.py
+        cd beta
+        pyinstaller --onefile --windowed --name BlogNet --hidden-import nacl --hidden-import _cffi_backend --collect-all nacl --collect-all PyQt6 --collect-all qtawesome main.py
 
     - name: Upload Executable
       uses: actions/upload-artifact@v4
       with:
-        name: BlogNet-Windows
-        path: dist/BlogNet.exe
+        name: BlogNet-Windows-Beta
+        path: beta/dist/BlogNet.exe
