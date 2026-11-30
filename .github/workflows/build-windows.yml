@@ -3,7 +3,7 @@ name: Build Windows Executable Beta
 on:
   push:
     branches: [ "main" ]
-  workflow_dispatch: # Permite ejecutarlo manualmente desde GitHub
+  workflow_dispatch:
 
 jobs:
   build:
@@ -25,7 +25,11 @@ jobs:
     - name: Build with PyInstaller
       run: |
         cd beta
-        pyinstaller --onefile --windowed --name BlogNet --hidden-import nacl --hidden-import _cffi_backend --collect-all nacl --collect-all PyQt6 --collect-all qtawesome main.py
+        pyinstaller --onefile --windowed --name BlogNet ^
+          --hidden-import nacl --hidden-import _cffi_backend ^
+          --hidden-import PyQt6.sip ^
+          --collect-all nacl --collect-all PyQt6 --collect-all qtawesome ^
+          main.py
 
     - name: Upload Executable
       uses: actions/upload-artifact@v4
