@@ -53,6 +53,7 @@ TRADUCCIONES = {
         "Selecciona un autor": "Select an author", "Título": "Title", "Categoría": "Category", 
         "ID (Fecha)": "ID (Date)", "Cambiar límite": "Change limit", "Automático": "Automatic",
         "Ancho:": "Margins:", "Ajustar": "Adjust"
+    }
 }
 
 ARCHIVO_DB = "./blog_state/app_data.db"

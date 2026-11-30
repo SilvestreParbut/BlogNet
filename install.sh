@@ -1,8 +1,9 @@
 #!/bin/bash
+
 echo "¿Qué versión de BlogNet deseas instalar?"
 echo "1) Alpha (Tkinter - Clásica)"
 echo "2) Beta (PyQt6 - Nueva interfaz)"
-read -p "Opción [1 o 2]: " opcion
+read -p "Opción [1 o 2]: " opcion < /dev/tty
 
 if [ "$opcion" == "2" ]; then
     CARPETA="beta"
