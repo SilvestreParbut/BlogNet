@@ -1,0 +1,239 @@
+from PyQt6.QtCore import QObject, pyqtSignal
+from librats_py import RatsNode, LogLevel, set_log_level
+import json
+import threading
+import datetime
+import socket
+import nacl.signing
+import nacl.encoding
+import nacl.utils
+
+from config import TEMATICAS
+
+class NetworkManager(QObject):
+    nuevo_articulo_recibido = pyqtSignal(dict)
+    articulo_completo_recibido = pyqtSignal(dict)
+    like_recibido = pyqtSignal(dict)
+    articulo_borrado = pyqtSignal(str)
+
+    def __init__(self, data_dir="./blog_state", datos_db=None):
+        super().__init__()
+        set_log_level(LogLevel.WARN)
+        self.datos_db = datos_db
+        self.node = RatsNode(0, protocol="blog-p2p/1.0", data_dir=data_dir)
+        self.local_id = None
+        
+        # --- GENERACIÓN DE LLAVES CRIPTOGRÁFICAS ---
+        self.llave_privada = nacl.signing.SigningKey.generate()
+        self.llave_publica = self.llave_privada.verify_key.encode(encoder=nacl.encoding.HexEncoder).decode()
+        # --------------------------------------------
+        
+        self._configurar()
+
+    def _firmar_mensaje(self, diccionario):
+        mensaje_bytes = json.dumps(diccionario, sort_keys=True).encode('utf-8')
+        signed = self.llave_privada.sign(mensaje_bytes)
+        return signed.signature.hex()
+
+    def _configurar(self):
+        self.node.enable_pubsub()
+        self.node.enable_json()
+        self.node.enable_dht()
+        self.node.enable_mdns()
+        
+        try:
+            self.node.on_peer_connected(self._al_conectar_peer)
+        except: pass
+        
+        ahora = datetime.datetime.now()
+        mes_actual = ahora.strftime("%Y-%m")
+        mes_pasado = (ahora.replace(day=1) - datetime.timedelta(days=1)).strftime("%Y-%m")
+        
+        for tematica in TEMATICAS:
+            self.node.subscribe(f"blog:tematica:{tematica}:{mes_actual}", self._al_recibir_anuncio)
+            self.node.subscribe(f"blog:tematica:{tematica}:{mes_pasado}", self._al_recibir_anuncio)
+            
+        self.node.on_json("sync_response", self._al_recibir_sync_response)
+        self.node.on_json("sync_request", self._al_recibir_sync_request)
+        self.node.on_json("article_content", self._al_recibir_contenido)
+        self.node.on_json("like_article", self._al_recibir_like)
+        self.node.on_json("get_article", self._al_recibir_peticion_articulo)
+        self.node.on_json("save_ping", self._al_recibir_save_ping)
+        self.node.on_json("remove_ping", self._al_recibir_remove_ping)
+        self.node.on_json("follow_ping", self._al_recibir_follow_ping)
+        self.node.on_json("tag_notification", self._al_recibir_tag_notification)
+            
+    def _al_conectar_peer(self, peer_id):
+        print(f"🟢 ¡NUEVO PAR CONECTADO (PyQt)!: {peer_id[:12]}...")
+        try:
+            # Enviamos un request con el flag is_reply=False para que Alfa nos devuelva su catálogo
+            self.node.send_json(peer_id, "sync_request", {"lapidas": [], "is_reply": False})
+        except Exception as e: 
+            print(f"Error enviando sync: {e}")
+
+    def _al_recibir_sync_request(self, peer_id, value):
+        lapidas_remotas = value.get("lapidas", []) if isinstance(value, dict) else []
+        for aid in lapidas_remotas:
+            self.articulo_borrado.emit(aid)
+
+        catalogo = []
+        respaldos = []
+        if self.datos_db:
+            for art in self.datos_db.get("mis_articulos", {}).values():
+                catalogo.append(art)
+            respaldos = list(self.datos_db.get("articulos_guardados", {}).keys())
+            
+        respuesta = {"catalogo": catalogo, "lapidas": [], "backups": respaldos}
+        try:
+            self.node.send_json(peer_id, "sync_response", respuesta)
+            # Si Alfa nos está saludando por primera vez, le devolvemos el saludo
+            es_respuesta = value.get("is_reply", False) if isinstance(value, dict) else False
+            if not es_respuesta:
+                self.node.send_json(peer_id, "sync_request", {"lapidas": [], "is_reply": True, "backups": respaldos})
+        except: pass
+
+    def _al_recibir_sync_response(self, peer_id, value):
+        if isinstance(value, dict):
+            catalogo_recibido = value.get("catalogo", [])
+            ids_recibidos = {art["id"] for art in catalogo_recibido}
+            
+            # 1. Procesar artículos nuevos o actualizados
+            for art in catalogo_recibido:
+                self.nuevo_articulo_recibido.emit(art)
+                
+            # 2. LIMPIEZA DE FANTASMAS: 
+            # Si teníamos artículos de este peer, y ya no están en su catálogo, los borramos.
+            if self.datos_db:
+                for art in list(self.datos_db.get("articulos_descubiertos", [])):
+                    if art.get("autor") == peer_id and art["id"] not in ids_recibidos:
+                        self.articulo_borrado.emit(art["id"])
+
+    def _al_recibir_anuncio(self, peer_id, topic, data):
+        try:
+            anuncio = json.loads(data.decode())
+            if anuncio.get("is_delete"):
+                # Si es un borrado, emitimos la señal de borrado
+                self.articulo_borrado.emit(anuncio["id"])
+            else:
+                self.nuevo_articulo_recibido.emit(anuncio)
+        except Exception:
+            pass
+
+    def publicar_articulo(self, anuncio_ligero):
+        def _publicar():
+            try:
+                import datetime
+                mes_actual = datetime.datetime.now().strftime("%Y-%m")
+                tematica = anuncio_ligero.get("tematica", "cultura")
+                
+                self.node.publish(f"blog:tematica:{tematica}:{mes_actual}", json.dumps(anuncio_ligero).encode())
+                for etiqueta in anuncio_ligero.get("etiquetas", []):
+                    self.node.publish(f"blog:etiqueta:{etiqueta.lower()}:{mes_actual}", json.dumps(anuncio_ligero).encode())
+                print(f"📢 Artículo publicado en la red: {anuncio_ligero['titulo']}")
+            except Exception as e:
+                print(f"Error publicando: {e}")
+        threading.Thread(target=_publicar, daemon=True).start()
+
+    def _al_recibir_peticion_articulo(self, peer_id, value):
+        articulo_id = value.get("id") if isinstance(value, dict) else None
+        target = value.get("target") if isinstance(value, dict) else None
+        if target and target != self.local_id:
+            return
+            
+        art = None
+        if self.datos_db:
+            if articulo_id in self.datos_db.get("mis_articulos", {}):
+                art = self.datos_db["mis_articulos"][articulo_id]
+            elif articulo_id in self.datos_db.get("articulos_guardados", {}):
+                art = self.datos_db["articulos_guardados"][articulo_id]
+                
+        if art:
+            try:
+                self.node.send_json(peer_id, "article_content", art)
+            except Exception as e:
+                print(f"Error enviando artículo: {e}")
+
+    def pedir_articulo(self, articulo_id, autor_id):
+        def _pedir():
+            try:
+                if autor_id:
+                    self.node.send_json(autor_id, "get_article", {"id": articulo_id, "target": autor_id})
+                else:
+                    self.node.broadcast_json("get_article", {"id": articulo_id})
+            except Exception as e:
+                print(f"Error pidiendo artículo: {e}")
+        threading.Thread(target=_pedir, daemon=True).start()
+
+    def _al_recibir_contenido(self, peer_id, value):
+        self.articulo_completo_recibido.emit(value)
+
+    def enviar_like(self, articulo_id, autor_id):
+        def _enviar():
+            try:
+                payload = {"id": articulo_id, "peer": self.local_id}
+                self.node.send_json(autor_id, "like_article", payload)
+            except Exception: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def enviar_save_ping(self, articulo_id, autor_id):
+        def _enviar():
+            try:
+                self.node.send_json(autor_id, "save_ping", {"id": articulo_id})
+            except Exception: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def _al_recibir_like(self, peer_id, value):
+        self.like_recibido.emit(value)
+
+    def obtener_ip_local(self):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            s.close()
+            return ip
+        except: return "127.0.0.1"
+
+    def obtener_puerto(self):
+        try: return self.node.listen_port
+        except: return 0
+        
+    def start(self):
+        def _run():
+            self.node.start()
+            self.local_id = self.node.local_id
+            print(f"✅ Nodo PyQt iniciado. Peer ID: {self.local_id}")
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _al_recibir_save_ping(self, peer_id, value):
+        aid = value.get("id")
+        if aid:
+            self.nuevo_articulo_recibido.emit({"id": aid, "is_ping": True, "peer": peer_id, "tipo": "save"})
+
+    def _al_recibir_remove_ping(self, peer_id, value):
+        aid = value.get("id")
+        if aid:
+            self.nuevo_articulo_recibido.emit({"id": aid, "is_ping": True, "peer": peer_id, "tipo": "remove"})
+
+    def _al_recibir_follow_ping(self, peer_id, value):
+        self.nuevo_articulo_recibido.emit({"is_follow_ping": True, "peer": peer_id, "nombre": value.get("nombre"), "tipo": value.get("tipo")})
+
+    def _al_recibir_tag_notification(self, peer_id, value):
+        self.nuevo_articulo_recibido.emit({"is_tag_notification": True, "data": value})
+
+    def enviar_remove_ping(self, articulo_id, autor_id):
+        def _enviar():
+            try: self.node.send_json(autor_id, "remove_ping", {"id": articulo_id})
+            except Exception: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def enviar_lapida(self, articulo_id):
+        def _enviar():
+            anuncio = {"id": articulo_id, "is_delete": True, "autor": self.local_id, "llave": self.llave_publica}
+            anuncio["firma"] = self._firmar_mensaje(anuncio)
+            try:
+                mes_actual = datetime.datetime.now().strftime("%Y-%m")
+                for tematica in TEMATICAS:
+                    self.node.publish(f"blog:tematica:{tematica}:{mes_actual}", json.dumps(anuncio).encode())
+            except: pass
+        threading.Thread(target=_enviar, daemon=True).start()
