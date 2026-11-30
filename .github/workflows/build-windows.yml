@@ -15,7 +15,7 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
-        python-version: '3.10'
+        python-version: '3.11'
 
     - name: Install dependencies
       run: |
@@ -25,11 +25,7 @@ jobs:
     - name: Build with PyInstaller
       run: |
         cd beta
-        pyinstaller --onefile --windowed --name BlogNet ^
-          --hidden-import nacl --hidden-import _cffi_backend ^
-          --hidden-import PyQt6.sip ^
-          --collect-all nacl --collect-all PyQt6 --collect-all qtawesome ^
-          main.py
+        pyinstaller --onefile --windowed --name BlogNet --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome main.py
 
     - name: Upload Executable
       uses: actions/upload-artifact@v4
