@@ -15,6 +15,7 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
+        # Se recomienda 3.10 o 3.11 para evitar problemas de compatibilidad con Qt6
         python-version: '3.11'
 
     - name: Install dependencies
@@ -25,7 +26,13 @@ jobs:
     - name: Build with PyInstaller
       run: |
         cd beta
-        pyinstaller --onefile --windowed --name BlogNet --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome main.py
+        pyinstaller --onefile --windowed --name BlogNet ^
+          --runtime-hook hook-qt.py ^
+          --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip ^
+          --collect-all nacl --collect-all PyQt6 --collect-all qtawesome ^
+          main.py
+      # Nota: He usado el carácter de continuación de línea (^) para que sea legible.
+      # Si prefieres una sola línea, simplemente quita los ^ y los saltos de línea.
 
     - name: Upload Executable
       uses: actions/upload-artifact@v4
