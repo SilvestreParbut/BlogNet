@@ -8,16 +8,18 @@ read -p "Opción [1 o 2]: " opcion < /dev/tty
 if [ "$opcion" == "2" ]; then
     CARPETA="beta"
     COMANDO="python main.py"
-    DEPS="PyQt6 librats Pillow ebooklib"
+    # NOTA: PyQt6 se instala por apt, no por pip
+    DEPS="librats Pillow ebooklib pynacl qtawesome pytorrentdht"
 else
     CARPETA="alpha"
     COMANDO="python blog_p2p_gui.py"
-    DEPS="librats Pillow ebooklib"
+    DEPS="librats Pillow ebooklib pynacl pytorrentdht"
 fi
 
 echo "Instalando BlogNet ($CARPETA)..."
 sudo apt update
-sudo apt install -y python3 python3-venv python3-tk git
+# Instalamos python3-pyqt6 a nivel de sistema
+sudo apt install -y python3 python3-venv python3-tk git python3-pyqt6
 
 sudo mkdir -p /opt/blognet
 sudo chown $USER /opt/blognet
@@ -30,7 +32,8 @@ else
 fi
 
 cd $CARPETA
-python3 -m venv .venv
+# --system-site-packages permite que el venv use el PyQt6 de Linux Mint
+python3 -m venv .venv --system-site-packages
 source .venv/bin/activate
 pip install --upgrade pip
 pip install $DEPS
