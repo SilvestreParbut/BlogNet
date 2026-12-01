@@ -20,13 +20,12 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install pyinstaller PyQt6 pillow librats ebooklib pynacl qtawesome
+        pip install pyinstaller PyQt6==6.5.3 pillow librats ebooklib pynacl qtawesome
 
     - name: Build with PyInstaller
       run: |
         cd beta
-        pyinstaller --onedir --windowed --name BlogNet --add-binary "C:\Windows\System32\icu*.dll;." --add-binary "C:\Windows\System32\mscms.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
-
+        pyinstaller --onedir --windowed --name BlogNet --add-binary "C:\Windows\System32\icu*.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
 
     - name: Upload Executable
       uses: actions/upload-artifact@v4
