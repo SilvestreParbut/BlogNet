@@ -68,17 +68,6 @@ class DatabaseManager:
             print(f"Error al cargar: {e}")
         return datos
 
-    def guardar_todo(self, datos):
-        try:
-            # Guardar configuraciones
-            for k, v in datos["config"].items():
-                self.cursor.execute("INSERT OR REPLACE INTO config (clave, valor) VALUES (?, ?)", (k, json.dumps(v, ensure_ascii=False)))
-            
-            self.conn.commit()
-        except Exception as e:
-            print(f"Error al guardar: {e}")
-
-    # --- MÉTODOS NUEVOS PARA LA INTERFAZ ---
     def guardar_articulo_guardado(self, art):
         try:
             self.cursor.execute("INSERT OR REPLACE INTO articulos_guardados (id, datos) VALUES (?, ?)", 
@@ -89,12 +78,14 @@ class DatabaseManager:
 
     def guardar_like(self, articulo_id, lista_likes):
         try:
-            self.cursor.execute("UPDATE articulos_propios SET datos = json_set(datos, '$.likes', ?) WHERE id = ?", 
-                                (json.dumps(lista_likes), articulo_id))
-            self.cursor.execute("UPDATE articulos_descubiertos SET datos = json_set(datos, '$.likes', ?) WHERE id = ?", 
-                                (json.dumps(lista_likes), articulo_id))
-            self.cursor.execute("UPDATE articulos_guardados SET datos = json_set(datos, '$.likes', ?) WHERE id = ?", 
-                                (json.dumps(lista_likes), articulo_id))
+            # En lugar de json_set, leemos, modificamos y guardamos.
+            for tabla in ["articulos_propios", "articulos_descubiertos", "articulos_guardados"]:
+                self.cursor.execute(f"SELECT datos FROM {tabla} WHERE id = ?", (articulo_id,))
+                fila = self.cursor.fetchone()
+                if fila:
+                    art = json.loads(fila[0])
+                    art["likes"] = lista_likes
+                    self.cursor.execute(f"UPDATE {tabla} SET datos = ? WHERE id = ?", (json.dumps(art, ensure_ascii=False), articulo_id))
             self.conn.commit()
         except Exception as e:
             print(f"Error guardando like: {e}")

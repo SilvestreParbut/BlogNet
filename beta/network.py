@@ -97,12 +97,15 @@ class NetworkManager(QObject):
             catalogo_recibido = value.get("catalogo", [])
             ids_recibidos = {art["id"] for art in catalogo_recibido}
             
-            # 1. Procesar artículos nuevos o actualizados
             for art in catalogo_recibido:
                 self.nuevo_articulo_recibido.emit(art)
                 
-            # 2. LIMPIEZA DE FANTASMAS: 
-            # Si teníamos artículos de este peer, y ya no están en su catálogo, los borramos.
+                # NUEVO: Descargar automáticamente si lo estamos respaldando
+                if self.datos_db and art.get("autor") in self.datos_db["config"].get("autores_respaldados", []):
+                    ya_guardado = art["id"] in self.datos_db.get("articulos_guardados", {})
+                    if not ya_guardado:
+                        self.pedir_articulo(art["id"], art["autor"])
+                
             if self.datos_db:
                 for art in list(self.datos_db.get("articulos_descubiertos", [])):
                     if art.get("autor") == peer_id and art["id"] not in ids_recibidos:
@@ -111,8 +114,19 @@ class NetworkManager(QObject):
     def _al_recibir_anuncio(self, peer_id, topic, data):
         try:
             anuncio = json.loads(data.decode())
+            if topic == "blog:system:profiles":
+                # Actualizar perfil en memoria local
+                if self.datos_db is not None:
+                    self.datos_db["perfiles_autores"][anuncio["autor"]] = {
+                        "nombre": anuncio.get("nombre", ""),
+                        "descripcion": anuncio.get("descripcion", ""),
+                        "horario": anuncio.get("horario", ""),
+                        "utc_offset": anuncio.get("utc_offset", 0.0)
+                    }
+                    self.nuevo_articulo_recibido.emit({"is_profile_update": True, "data": anuncio})
+                return
+                
             if anuncio.get("is_delete"):
-                # Si es un borrado, emitimos la señal de borrado
                 self.articulo_borrado.emit(anuncio["id"])
             else:
                 self.nuevo_articulo_recibido.emit(anuncio)
@@ -175,13 +189,6 @@ class NetworkManager(QObject):
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
 
-    def enviar_save_ping(self, articulo_id, autor_id):
-        def _enviar():
-            try:
-                self.node.send_json(autor_id, "save_ping", {"id": articulo_id})
-            except Exception: pass
-        threading.Thread(target=_enviar, daemon=True).start()
-
     def _al_recibir_like(self, peer_id, value):
         self.like_recibido.emit(value)
 
@@ -227,13 +234,62 @@ class NetworkManager(QObject):
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
 
+    def publicar_perfil(self, perfil):
+        def _enviar():
+            msg = perfil.copy()
+            msg["autor"] = self.local_id
+            msg["llave"] = self.llave_publica
+            msg["firma"] = self._firmar_mensaje(msg)
+            try:
+                self.node.publish("blog:system:profiles", json.dumps(msg).encode())
+            except: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def enviar_tag_notification(self, autor_id, notificacion):
+        def _enviar():
+            try:
+                self.node.send_json(autor_id, "tag_notification", notificacion)
+            except: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def publicar_coleccion(self, coleccion):
+        def _enviar():
+            try:
+                self.node.publish("blog:colecciones", json.dumps(coleccion).encode())
+            except: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def enviar_coleccion_descargada(self, autor_id, col_id):
+        def _enviar():
+            try: self.node.send_json(autor_id, "collection_downloaded", {"id": col_id})
+            except Exception: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def enviar_tag_notification(self, autor_id, notificacion):
+        def _enviar():
+            try: self.node.send_json(autor_id, "tag_notification", notificacion)
+            except Exception: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
     def enviar_lapida(self, articulo_id):
         def _enviar():
             anuncio = {"id": articulo_id, "is_delete": True, "autor": self.local_id, "llave": self.llave_publica}
-            anuncio["firma"] = self._firmar_mensaje(anuncio)
+            anuncio["firma"] = self._firmar_mensaje(anuncio) # <-- Firma restaurada
             try:
                 mes_actual = datetime.datetime.now().strftime("%Y-%m")
                 for tematica in TEMATICAS:
                     self.node.publish(f"blog:tematica:{tematica}:{mes_actual}", json.dumps(anuncio).encode())
             except: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def enviar_save_ping(self, articulo_id, autor_id):
+        def _enviar():
+            try: self.node.send_json(autor_id, "save_ping", {"id": articulo_id})
+            except Exception: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def publicar_backup(self, articulo_id):
+        def _enviar():
+            try: self.node.publish("blog:backups", json.dumps({"id": articulo_id, "peer": self.local_id}).encode())
+            except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
