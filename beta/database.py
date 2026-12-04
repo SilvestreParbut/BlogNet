@@ -51,8 +51,10 @@ class DatabaseManager:
             self.cursor.execute("SELECT id, datos FROM articulos_propios")
             datos["mis_articulos"] = {r[0]: json.loads(r[1]) for r in self.cursor.fetchall()}
             
-            self.cursor.execute("SELECT id, datos FROM articulos_descubiertos")
-            datos["articulos_descubiertos"] = [json.loads(r[1]) for r in self.cursor.fetchall()]
+            # Limpiamos los descubiertos en cada arranque para evitar fantasmas de sesiones pasadas
+            self.cursor.execute("DELETE FROM articulos_descubiertos")
+            self.conn.commit()
+            datos["articulos_descubiertos"] = []
             
             self.cursor.execute("SELECT id, datos FROM articulos_guardados")
             datos["articulos_guardados"] = {r[0]: json.loads(r[1]) for r in self.cursor.fetchall()}

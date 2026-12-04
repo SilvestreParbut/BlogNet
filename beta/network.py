@@ -22,6 +22,7 @@ class NetworkManager(QObject):
         self.datos_db = datos_db
         self.node = RatsNode(0, protocol="blog-p2p/1.0", data_dir=data_dir)
         self.local_id = None
+        self.tags_revocadas = {}
         
         # --- GENERACIÓN DE LLAVES CRIPTOGRÁFICAS ---
         self.llave_privada = nacl.signing.SigningKey.generate()
@@ -62,6 +63,8 @@ class NetworkManager(QObject):
         self.node.on_json("remove_ping", self._al_recibir_remove_ping)
         self.node.on_json("follow_ping", self._al_recibir_follow_ping)
         self.node.on_json("tag_notification", self._al_recibir_tag_notification)
+        self.node.on_json("collection_notification", self._al_recibir_notificacion_coleccion)
+        self.node.on_json("tag_revoked", self._al_recibir_tag_revoked)
             
     def _al_conectar_peer(self, peer_id):
         print(f"🟢 ¡NUEVO PAR CONECTADO (PyQt)!: {peer_id[:12]}...")
@@ -162,8 +165,14 @@ class NetworkManager(QObject):
                 art = self.datos_db["articulos_guardados"][articulo_id]
                 
         if art:
+            # FILTRO DE IDENTIDAD IN-APELABLE
+            art_a_enviar = art.copy()
+            if art["id"] in self.tags_revocadas:
+                nombres_revocados = self.tags_revocadas[art["id"]]
+                art_a_enviar["etiquetas"] = [e for e in art_a_enviar.get("etiquetas", []) if e not in nombres_revocados]
+            
             try:
-                self.node.send_json(peer_id, "article_content", art)
+                self.node.send_json(peer_id, "article_content", art_a_enviar)
             except Exception as e:
                 print(f"Error enviando artículo: {e}")
 
@@ -175,7 +184,11 @@ class NetworkManager(QObject):
                 else:
                     self.node.broadcast_json("get_article", {"id": articulo_id})
             except Exception as e:
-                print(f"Error pidiendo artículo: {e}")
+                print(f"Error pidiendo artículo: {e}. Reintentando con broadcast...")
+                try:
+                    self.node.broadcast_json("get_article", {"id": articulo_id})
+                except Exception as e2:
+                    print(f"Error en broadcast: {e2}")
         threading.Thread(target=_pedir, daemon=True).start()
 
     def _al_recibir_contenido(self, peer_id, value):
@@ -227,6 +240,7 @@ class NetworkManager(QObject):
 
     def _al_recibir_tag_notification(self, peer_id, value):
         self.nuevo_articulo_recibido.emit({"is_tag_notification": True, "data": value})
+        print(f"🔔 Notificación de etiqueta recibida de {peer_id[:8]}")
 
     def enviar_remove_ping(self, articulo_id, autor_id):
         def _enviar():
@@ -291,5 +305,35 @@ class NetworkManager(QObject):
     def publicar_backup(self, articulo_id):
         def _enviar():
             try: self.node.publish("blog:backups", json.dumps({"id": articulo_id, "peer": self.local_id}).encode())
+            except Exception: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def enviar_notificacion_coleccion(self, autor_id, datos_coleccion):
+        def _enviar():
+            try:
+                payload = {"tipo": "coleccion", "coleccion": datos_coleccion, "remitente": self.local_id}
+                self.node.send_json(autor_id, "collection_notification", payload)
+            except Exception: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def _al_recibir_notificacion_coleccion(self, peer_id, value):
+        self.nuevo_articulo_recibido.emit({"is_collection_notification": True, "data": value})
+
+    def _al_recibir_tag_revoked(self, peer_id, value):
+        self.nuevo_articulo_recibido.emit({"is_tag_revoked": True, "data": value})
+
+    def publicar_follow_ping(self, autor_id, nombre_seguidor):
+        def _enviar():
+            try:
+                payload = {"nombre": nombre_seguidor, "tipo": "seguir"}
+                self.node.send_json(autor_id, "follow_ping", payload)
+            except Exception: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def enviar_tag_revoked(self, articulo_id, nombre_a_quitar):
+        def _enviar():
+            try:
+                payload = {"id": articulo_id, "nombre_a_quitar": nombre_a_quitar}
+                self.node.broadcast_json("tag_revoked", payload)
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
