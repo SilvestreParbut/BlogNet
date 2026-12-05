@@ -1235,15 +1235,33 @@ class BlogNetWindow(QMainWindow):
             self.lista_notificaciones_ui.addItem(item)
 
     def _abrir_desde_notificacion(self, item):
-        articulo_id = item.data(Qt.ItemDataRole.UserRole)
-        if not articulo_id: return
+        notif = item.data(Qt.ItemDataRole.UserRole)
+        if not notif or "articulo_id" not in notif: return
+        articulo_id = notif["articulo_id"]
         
-        # Buscar el artículo en descubiertos
-        art = next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == articulo_id), None)
+        # Buscar en mis artículos, guardados o descubiertos
+        art = self.datos_db["mis_articulos"].get(articulo_id) or self.datos_db["articulos_guardados"].get(articulo_id) or next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == articulo_id), None)
+        
         if art:
             self.abrir_articulo(art)
         else:
-            QMessageBox.warning(self, "No encontrado", "El artículo ya no está disponible en la red.")
+            # Si no lo tenemos, lo pedimos a la red
+            self.tabs.setCurrentWidget(self.tab_leyendo)
+            self.lbl_titulo_lectura.setText(notif.get("titulo", "Cargando..."))
+            self.texto_lectura.setPlainText("Buscando el artículo en la red...")
+            self.btn_guardar.hide()
+            self.btn_editar.hide()
+            self.btn_borrar.hide()
+            self.btn_seguir.hide()
+            self.btn_respaldar.hide()
+            self.btn_ver_autor.hide()
+            self.lbl_heart.hide()
+            self.lbl_count.hide()
+            self.btn_quitar_etiqueta.hide()
+            
+            self.articulo_actual = {"id": articulo_id, "titulo": notif.get("titulo", "")}
+            if self.network:
+                self.network.pedir_articulo(articulo_id, notif.get("autor"))
 
     def _revocar_etiqueta(self):
         item_sel = self.lista_notificaciones_ui.currentItem()
@@ -1317,6 +1335,15 @@ class BlogNetWindow(QMainWindow):
         self._poblar_lista_autores_seguidos()
         self._refrescar_notificaciones()
         self._actualizar_barra_espacio()
+
+        # Cargar las revocaciones persistidas en la memoria de la red
+        if self.network and "etiquetas_revocadas" in self.datos_db["config"]:
+            for aid, nombres in self.datos_db["config"]["etiquetas_revocadas"].items():
+                if aid not in self.network.tags_revocadas:
+                    self.network.tags_revocadas[aid] = []
+                for n in nombres:
+                    if n not in self.network.tags_revocadas[aid]:
+                        self.network.tags_revocadas[aid].append(n)
 
     def _poblar_listas_laterales(self):
         self.lista_autores_ui.clear()
@@ -1662,7 +1689,7 @@ class BlogNetWindow(QMainWindow):
                                        (autor_id, json.dumps(self.datos_db["perfiles_autores"][autor_id], ensure_ascii=False)))
                 self.db.conn.commit()
 
-        # FILTRO DE SEGURIDAD AL ENTRAR
+        # --- FILTRO DE SEGURIDAD AL ENTRAR ---
         aid = art["id"]
         revocadas = self.network.tags_revocadas.get(aid, []) if self.network else []
         if revocadas:
@@ -1672,7 +1699,7 @@ class BlogNetWindow(QMainWindow):
             self.datos_db["articulos_descubiertos"].append(art)
             if self.db:
                 self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", 
-                                       (aid, json.dumps(art, ensure_ascii=False)))
+                                       (art["id"], json.dumps(art, ensure_ascii=False)))
                 self.db.conn.commit()
             self.actualizar_paginacion()
 
@@ -2281,16 +2308,26 @@ class BlogNetWindow(QMainWindow):
                                      "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.",
                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
-            # 1. Emitir el broadcast a toda la red
+            # 1. Guardar en la base de datos local (persistente)
+            if "etiquetas_revocadas" not in self.datos_db["config"]: self.datos_db["config"]["etiquetas_revocadas"] = {}
+            if aid not in self.datos_db["config"]["etiquetas_revocadas"]: self.datos_db["config"]["etiquetas_revocadas"][aid] = []
+            if mi_nombre not in self.datos_db["config"]["etiquetas_revocadas"][aid]:
+                self.datos_db["config"]["etiquetas_revocadas"][aid].append(mi_nombre)
+            if self.db: self.db.guardar_kv("etiquetas_revocadas", self.datos_db["config"]["etiquetas_revocadas"])
+
+            # 2. Emitir la orden a toda la red
             mensaje = {"id": aid, "nombre_a_quitar": mi_nombre}
             try: 
                 self.network.node.broadcast_json("tag_revoked", mensaje)
             except: pass
 
-            # 2. Actualizar la interfaz inmediatamente
+            # 3. Actualizar la red localmente (para que el filtro actúe desde ya)
+            self.network.tags_revocadas.setdefault(aid, []).append(mi_nombre)
+
+            # 4. Actualizar la interfaz
             self.recibir_nuevo_articulo({"is_tag_revoked": True, "data": mensaje})
 
-            # 3. Eliminar el aviso de la lista
+            # 5. Eliminar el aviso de la lista
             if "notificaciones_etiquetas" in self.datos_db["config"]:
                 self.datos_db["config"]["notificaciones_etiquetas"] = [
                     n for n in self.datos_db["config"]["notificaciones_etiquetas"] if n.get("articulo_id") != aid
@@ -2299,4 +2336,4 @@ class BlogNetWindow(QMainWindow):
             
             self._refrescar_notificaciones()
             self.btn_quitar_etiqueta.hide()
-            QMessageBox.information(self, "Derecho ejercido", "Orden de eliminación enviada.\nNingún nodo volverá a mostrar tu nombre aquí.")
+            QMessageBox.information(self, "Derecho ejercido", "Orden enviada. Tu nombre no volverá a aparecer en este artículo.")

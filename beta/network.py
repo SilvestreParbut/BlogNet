@@ -165,7 +165,7 @@ class NetworkManager(QObject):
                 art = self.datos_db["articulos_guardados"][articulo_id]
                 
         if art:
-            # FILTRO DE IDENTIDAD IN-APELABLE
+            # FILTRO IN-APELABLE: si este artículo tiene etiquetas revocadas, las quitamos antes de enviarlo
             art_a_enviar = art.copy()
             if art["id"] in self.tags_revocadas:
                 nombres_revocados = self.tags_revocadas[art["id"]]
@@ -320,7 +320,15 @@ class NetworkManager(QObject):
         self.nuevo_articulo_recibido.emit({"is_collection_notification": True, "data": value})
 
     def _al_recibir_tag_revoked(self, peer_id, value):
-        self.nuevo_articulo_recibido.emit({"is_tag_revoked": True, "data": value})
+        articulo_id = value.get("id")
+        nombre_a_quitar = value.get("nombre_a_quitar")
+        if articulo_id and nombre_a_quitar:
+            if articulo_id not in self.tags_revocadas:
+                self.tags_revocadas[articulo_id] = []
+            if nombre_a_quitar not in self.tags_revocadas[articulo_id]:
+                self.tags_revocadas[articulo_id].append(nombre_a_quitar)
+            # Emitimos señal a la interfaz para que actualice
+            self.nuevo_articulo_recibido.emit({"is_tag_revoked": True, "data": value})
 
     def publicar_follow_ping(self, autor_id, nombre_seguidor):
         def _enviar():
