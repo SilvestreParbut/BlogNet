@@ -368,13 +368,38 @@ class BlogNetWindow(QMainWindow):
         if not self.datos_db["articulos_descubiertos"]:
             QMessageBox.information(self, "Sin artículos", "No hay artículos en la red.")
             return
-        # Selecciona un artículo aleatorio que no sea mío
+            
+        # Artículos que no son míos
         articulos_ajenos = [a for a in self.datos_db["articulos_descubiertos"] if a.get("autor") != self.network.local_id]
         if not articulos_ajenos:
-            QMessageBox.information(self, "Sin sorpresas", "Ya has explorado todo.")
+            QMessageBox.information(self, "Sin sorpresas", "No hay artículos de otros autores.")
             return
-        art = random.choice(articulos_ajenos)
-        self.abrir_articulo(art)
+            
+        # Contar cuántos artículos he leído/guardado por categoría
+        categorias_leidas = {cat: 0 for cat in TEMATICAS}
+        for art in list(self.datos_db["mis_articulos"].values()) + list(self.datos_db["articulos_guardados"].values()):
+            cat = art.get("tematica")
+            if cat in categorias_leidas:
+                categorias_leidas[cat] += 1
+                
+        # 1. Buscar categorías que no he leído NUNCA
+        cats_no_leidas = [c for c, count in categorias_leidas.items() if count == 0]
+        if cats_no_leidas:
+            elegidos = [a for a in articulos_ajenos if a.get("tematica") in cats_no_leidas]
+            if elegidos:
+                self.abrir_articulo(random.choice(elegidos))
+                return
+                
+        # 2. Si ya leí de todas, buscar las categorías MENOS leídas
+        min_val = min(categorias_leidas.values())
+        cats_menos_leidas = [c for c, count in categorias_leidas.items() if count == min_val]
+        elegidos = [a for a in articulos_ajenos if a.get("tematica") in cats_menos_leidas]
+        
+        if elegidos:
+            self.abrir_articulo(random.choice(elegidos))
+        else:
+            # 3. Si no hay en las menos leídas, elegir cualquiera
+            self.abrir_articulo(random.choice(articulos_ajenos))
 
     def _construir_tab_leyendo(self):
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -1273,6 +1298,24 @@ class BlogNetWindow(QMainWindow):
         QMessageBox.information(self, "En desarrollo", "La revocación de etiquetas se conectará en la siguiente actualización.")
 
     def _cargar_datos_en_ui(self):
+        # --- MEZCLAR ARTÍCULOS PROPIOS Y GUARDADOS EN DESCUBRIR ---
+        for aid, art in self.datos_db.get("mis_articulos", {}).items():
+            if not any(a["id"] == aid for a in self.datos_db["articulos_descubiertos"]):
+                self.datos_db["articulos_descubiertos"].append(art)
+                
+        for aid, art in self.datos_db.get("articulos_guardados", {}).items():
+            if not any(a["id"] == aid for a in self.datos_db["articulos_descubiertos"]):
+                self.datos_db["articulos_descubiertos"].append(art)
+        # -----------------------------------------------------------
+
+        # Cargar las revocaciones persistidas en la memoria de la red
+        if self.network and "etiquetas_revocadas" in self.datos_db["config"]:
+            for aid, nombres in self.datos_db["config"]["etiquetas_revocadas"].items():
+                if aid not in self.network.tags_revocadas:
+                    self.network.tags_revocadas[aid] = []
+                for n in nombres:
+                    if n not in self.network.tags_revocadas[aid]:
+                        self.network.tags_revocadas[aid].append(n)
         nombre = self.datos_db["config"].get("nombre_usuario", "Usuario Anónimo")
         desc = self.datos_db["config"].get("mi_descripcion", "")
         horario_completo = self.datos_db["config"].get("mi_horario", "")
@@ -2062,6 +2105,11 @@ class BlogNetWindow(QMainWindow):
         self.lbl_titulo_lectura.setText(art.get("titulo", "Sin título"))
         
         aid = art["id"]
+        # FILTRO DE SEGURIDAD: Limpiar etiquetas revocadas antes de mostrar
+        revocadas = self.network.tags_revocadas.get(aid, []) if self.network else []
+        if revocadas:
+            art["etiquetas"] = [e for e in art.get("etiquetas", []) if e not in revocadas]
+
         # Guardar en la base de datos
         for i, a in enumerate(self.datos_db["articulos_descubiertos"]):
             if a["id"] == aid:
@@ -2074,7 +2122,6 @@ class BlogNetWindow(QMainWindow):
         
         es_mio = art.get("autor") == self.network.local_id if self.network else False
         
-        # Manejo de botones según quién sea el autor
         if es_mio:
             self.btn_editar.show()
             self.btn_borrar.show()
@@ -2083,7 +2130,7 @@ class BlogNetWindow(QMainWindow):
             self.btn_seguir.show()
             self.btn_respaldar.show()
 
-        # Mostrar botón de quitar etiqueta si estoy etiquetado
+        # Mostrar botón de quitar etiqueta si estoy etiquetado (y no he revocado ya)
         mi_nombre = self.datos_db["config"].get("nombre_usuario", "").strip().lower()
         etiquetas_articulo = [e.strip().lower() for e in art.get("etiquetas", [])]
         if mi_nombre and mi_nombre in etiquetas_articulo:
@@ -2109,7 +2156,6 @@ class BlogNetWindow(QMainWindow):
 
         contenido = art.get("contenido", {})
         
-        # Generar la firma
         autor_id = art.get("autor", "")
         autor_nombre = art.get("autor_nombre", "Desconocido")
         firma_html = f'<p style="text-align:left; margin-bottom:20px; font-size: 14px; color: gray;">Por: <a href="author:{autor_id}" style="color:#005a9e; text-decoration:none; font-weight:bold;">{autor_nombre}</a></p>'
@@ -2127,14 +2173,12 @@ class BlogNetWindow(QMainWindow):
                 self.btn_seguir.hide()
                 self.btn_respaldar.hide()
 
-                # Botón Anterior (Arriba Izquierda, bajo la firma)
                 if self.indice_coleccion > 0:
                     prev_link = '<p><a href="prev_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ Volver al artículo anterior</a></p>'
                     html_final = firma_html + prev_link + html_articulo
                 else:
                     html_final = firma_html + html_articulo
 
-                # Botón Siguiente (Abajo Derecha)
                 if self.indice_coleccion < len(self.coleccion_actual["articulos"]) - 1:
                     next_link = '<br><p style="text-align:right;"><a href="next_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">Leer siguiente artículo de la colección ▶</a></p>'
                     html_final += next_link
@@ -2154,14 +2198,12 @@ class BlogNetWindow(QMainWindow):
 
         self.texto_lectura.setViewportMargins(100, 10, 100, 10)
         
-        # Aplicar el zoom
         cursor = self.texto_lectura.textCursor()
         cursor.select(QTextCursor.SelectionType.Document)
         fmt = QTextCharFormat()
         fmt.setFontPointSize(self.tamano_fuente_lectura) 
         cursor.mergeCharFormat(fmt)
         
-        # Quitar selección azul
         cursor.clearSelection()
         cursor.movePosition(QTextCursor.MoveOperation.Start)
         self.texto_lectura.setTextCursor(cursor)

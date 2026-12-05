@@ -69,8 +69,10 @@ class NetworkManager(QObject):
     def _al_conectar_peer(self, peer_id):
         print(f"🟢 ¡NUEVO PAR CONECTADO (PyQt)!: {peer_id[:12]}...")
         try:
-            # Enviamos un request con el flag is_reply=False para que Alfa nos devuelva su catálogo
-            self.node.send_json(peer_id, "sync_request", {"lapidas": [], "is_reply": False})
+            # Enviamos nuestro catálogo y nuestras revocaciones
+            self.node.send_json(peer_id, "sync_request", {
+                "lapidas": [], "is_reply": False, "tags_revocadas": self.tags_revocadas
+            })
         except Exception as e: 
             print(f"Error enviando sync: {e}")
 
@@ -79,6 +81,13 @@ class NetworkManager(QObject):
         for aid in lapidas_remotas:
             self.articulo_borrado.emit(aid)
 
+        # Recibir revocaciones del otro peer
+        tags_remotas = value.get("tags_revocadas", {}) if isinstance(value, dict) else {}
+        for aid, nombres in tags_remotas.items():
+            if aid not in self.tags_revocadas: self.tags_revocadas[aid] = []
+            for n in nombres:
+                if n not in self.tags_revocadas[aid]: self.tags_revocadas[aid].append(n)
+
         catalogo = []
         respaldos = []
         if self.datos_db:
@@ -86,13 +95,17 @@ class NetworkManager(QObject):
                 catalogo.append(art)
             respaldos = list(self.datos_db.get("articulos_guardados", {}).keys())
             
-        respuesta = {"catalogo": catalogo, "lapidas": [], "backups": respaldos}
+        respuesta = {
+            "catalogo": catalogo, "lapidas": [], "backups": respaldos,
+            "tags_revocadas": self.tags_revocadas
+        }
         try:
             self.node.send_json(peer_id, "sync_response", respuesta)
-            # Si Alfa nos está saludando por primera vez, le devolvemos el saludo
             es_respuesta = value.get("is_reply", False) if isinstance(value, dict) else False
             if not es_respuesta:
-                self.node.send_json(peer_id, "sync_request", {"lapidas": [], "is_reply": True, "backups": respaldos})
+                self.node.send_json(peer_id, "sync_request", {
+                    "lapidas": [], "is_reply": True, "backups": respaldos, "tags_revocadas": self.tags_revocadas
+                })
         except: pass
 
     def _al_recibir_sync_response(self, peer_id, value):
@@ -100,10 +113,17 @@ class NetworkManager(QObject):
             catalogo_recibido = value.get("catalogo", [])
             ids_recibidos = {art["id"] for art in catalogo_recibido}
             
+            # Recibir revocaciones del otro peer
+            tags_remotas = value.get("tags_revocadas", {})
+            for aid, nombres in tags_remotas.items():
+                if aid not in self.tags_revocadas: self.tags_revocadas[aid] = []
+                for n in nombres:
+                    if n not in self.tags_revocadas[aid]:
+                        self.tags_revocadas[aid].append(n)
+                        self.nuevo_articulo_recibido.emit({"is_tag_revoked": True, "data": {"id": aid, "nombre_a_quitar": n}})
+            
             for art in catalogo_recibido:
                 self.nuevo_articulo_recibido.emit(art)
-                
-                # NUEVO: Descargar automáticamente si lo estamos respaldando
                 if self.datos_db and art.get("autor") in self.datos_db["config"].get("autores_respaldados", []):
                     ya_guardado = art["id"] in self.datos_db.get("articulos_guardados", {})
                     if not ya_guardado:
