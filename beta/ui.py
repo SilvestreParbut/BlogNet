@@ -73,7 +73,7 @@ class ArticleCard(QFrame):
         texto_meta = f"Categoría: {art.get('tematica', 'N/A').capitalize()}"
         if etiquetas:
             texto_meta += f"   |   Etiquetas: {etiquetas}"
-        texto_meta += f"   |   ★ {likes}   ⚡ {respaldos} respaldos"
+        texto_meta += f"   |   ★ {likes}   💾 {respaldos} respaldos"
         
         lbl_metricas = QLabel(texto_meta)
         lbl_metricas.setObjectName("lblMetricas")
@@ -645,13 +645,16 @@ class BlogNetWindow(QMainWindow):
         # Barra de herramientas manual
         toolbar_layout = QHBoxLayout()
         toolbar_layout.setSpacing(5)
-        
+        self.botones_toolbar = [] # <-- NUEVO
+
         def crear_btn(icono_qta, tooltip, funcion):
             btn = QPushButton()
             btn.setIcon(qta.icon(icono_qta, color='black' if not self.is_dark_mode else 'white'))
             btn.setToolTip(tooltip)
             btn.setFixedSize(32, 32)
+            btn.setProperty("qta_icon", icono_qta) # <-- NUEVO
             btn.clicked.connect(funcion)
+            self.botones_toolbar.append(btn) # <-- NUEVO
             return btn
 
         toolbar_layout.addWidget(crear_btn('fa5s.undo', "Deshacer", self.texto_redactar.undo))
@@ -712,20 +715,12 @@ class BlogNetWindow(QMainWindow):
         color_icono = 'white' if self.is_dark_mode else 'black'
 
     def _actualizar_iconos_toolbar(self):
-        if not hasattr(self, 'toolbar_redactar'): return
+        if not hasattr(self, 'botones_toolbar'): return
         color = 'white' if self.is_dark_mode else 'black'
-        iconos = {
-            'Deshacer': 'fa5s.undo', 'Rehacer': 'fa5s.redo',
-            'Negrita': 'fa5s.bold', 'Cursiva': 'fa5s.italic', 'Subrayado': 'fa5s.underline',
-            'Título': 'fa5s.heading', 'Subtítulo': 'fa5s.heading',
-            'Alinear Izquierda': 'fa5s.align-left', 'Centrar': 'fa5s.align-center',
-            'Alinear Derecha': 'fa5s.align-right', 'Justificar Texto': 'fa5s.align-justify',
-            'Insertar Imagen': 'fa5s.image'
-        }
-        for accion in self.toolbar_redactar.actions():
-            tooltip = accion.toolTip()
-            if tooltip in iconos:
-                accion.setIcon(qta.icon(iconos[tooltip], color=color))
+        for btn in self.botones_toolbar:
+            icono_qta = btn.property("qta_icon")
+            if icono_qta:
+                btn.setIcon(qta.icon(icono_qta, color=color))
 
     def _formato_negrita(self):
         fmt = QTextCharFormat()
@@ -1443,19 +1438,36 @@ class BlogNetWindow(QMainWindow):
             return
 
         self.datos_db["articulos_guardados"][aid] = art_a_guardar
+        
+        # --- NUEVO: Sumar el respaldo en las listas locales ---
+        for a in self.datos_db["articulos_descubiertos"]:
+            if a["id"] == aid:
+                a["respaldos"] = a.get("respaldos", 0) + 1
+                art_a_guardar["respaldos"] = a["respaldos"] # <-- Sincroniza la copia
+                if self.db:
+                    self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", (aid, json.dumps(a, ensure_ascii=False)))
+                    self.db.conn.commit()
+                break
+                
+        if aid in self.datos_db.get("mis_articulos", {}):
+            self.datos_db["mis_articulos"][aid]["respaldos"] = self.datos_db["mis_articulos"][aid].get("respaldos", 0) + 1
+            art_a_guardar["respaldos"] = max(art_a_guardar.get("respaldos", 0), self.datos_db["mis_articulos"][aid]["respaldos"]) # <-- Sincroniza la copia
+            if self.db:
+                self.db.cursor.execute("INSERT OR REPLACE INTO articulos_propios (id, datos) VALUES (?, ?)", (aid, json.dumps(self.datos_db["mis_articulos"][aid], ensure_ascii=False)))
+                self.db.conn.commit()
+
         if self.db:
             self.db.guardar_articulo_guardado(art_a_guardar)
 
         autor = art_a_guardar.get("autor")
         if self.network and autor != self.network.local_id:
-            # 1. Avisar al autor (en silencio)
             self.network.enviar_save_ping(aid, autor)
-            # 2. Anunciar a la red que tenemos una copia
             self.network.publicar_backup(aid)
 
         self._poblar_listas_laterales()
         self._actualizar_barra_espacio()
         self.btn_guardar.hide()
+        self.actualizar_paginacion() # Refresca las tarjetas y el Top
         
         QMessageBox.information(self, "Guardado", "Artículo añadido a tu lista de guardados.\nAhora ayudas a mantenerlo en la red.")
 
@@ -1475,10 +1487,27 @@ class BlogNetWindow(QMainWindow):
         if aid in self.datos_db["articulos_guardados"]:
             del self.datos_db["articulos_guardados"][aid]
             
+        # --- NUEVO: Restar el respaldo en las listas locales ---
+        for a in self.datos_db["articulos_descubiertos"]:
+            if a["id"] == aid:
+                a["respaldos"] = max(0, a.get("respaldos", 0) - 1)
+                if self.db:
+                    self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", (aid, json.dumps(a, ensure_ascii=False)))
+                    self.db.conn.commit()
+                break
+                
+        if aid in self.datos_db.get("mis_articulos", {}):
+            self.datos_db["mis_articulos"][aid]["respaldos"] = max(0, self.datos_db["mis_articulos"][aid].get("respaldos", 0) - 1)
+            if self.db:
+                self.db.cursor.execute("INSERT OR REPLACE INTO articulos_propios (id, datos) VALUES (?, ?)", (aid, json.dumps(self.datos_db["mis_articulos"][aid], ensure_ascii=False)))
+                self.db.conn.commit()
+            
         if self.network and art.get("autor") != self.network.local_id:
             self.network.enviar_remove_ping(aid, art.get("autor"))
             
         self._poblar_listas_laterales()
+        self.actualizar_paginacion() # Refresca las tarjetas y el Top
+        
         if self.articulo_actual and self.articulo_actual["id"] == aid:
             self.btn_guardar.show()
 
@@ -1531,11 +1560,9 @@ class BlogNetWindow(QMainWindow):
         likes_actuales = self.articulo_actual.get("likes", [])
         
         if self.network.local_id in likes_actuales:
-            # Si ya le dio like, se lo quitamos
             likes_actuales.remove(self.network.local_id)
             self.lbl_heart.setStyleSheet("color: grey; font-size: 18px;") 
         else:
-            # Si no le ha dado like, se lo ponemos
             likes_actuales.append(self.network.local_id)
             self.lbl_heart.setStyleSheet("color: #D4AF37; font-size: 20px;") 
 
@@ -1544,6 +1571,19 @@ class BlogNetWindow(QMainWindow):
 
         if self.db:
             self.db.guardar_like(aid, likes_actuales)
+
+        # NUEVO: Actualizar la memoria local para que se vea en Descubrir y en el Top
+        for a in self.datos_db["articulos_descubiertos"]:
+            if a["id"] == aid:
+                a["likes"] = likes_actuales
+                break
+        if aid in self.datos_db.get("mis_articulos", {}):
+            self.datos_db["mis_articulos"][aid]["likes"] = likes_actuales
+        if aid in self.datos_db.get("articulos_guardados", {}):
+            self.datos_db["articulos_guardados"][aid]["likes"] = likes_actuales
+
+        self.actualizar_paginacion()
+        self._actualizar_top_articulos()
 
         self.network.enviar_like(aid, autor)
 
@@ -1559,6 +1599,19 @@ class BlogNetWindow(QMainWindow):
                 self.lbl_count.setText(f"({len(likes)})")
                 if self.db:
                     self.db.guardar_like(aid, likes)
+                    
+                # NUEVO: Actualizar memoria y refrescar
+                for a in self.datos_db["articulos_descubiertos"]:
+                    if a["id"] == aid:
+                        a["likes"] = likes
+                        break
+                if aid in self.datos_db.get("mis_articulos", {}):
+                    self.datos_db["mis_articulos"][aid]["likes"] = likes
+                if aid in self.datos_db.get("articulos_guardados", {}):
+                    self.datos_db["articulos_guardados"][aid]["likes"] = likes
+                    
+                self.actualizar_paginacion()
+                self._actualizar_top_articulos()
 
     def _logica_seguir(self, respaldar=False):
         autor_id = getattr(self, 'autor_perfil_actual', None)
@@ -1740,12 +1793,39 @@ class BlogNetWindow(QMainWindow):
         # 4. Avisos de respaldos
         if art.get("is_ping"):
             aid = art["id"]
+            tipo = art.get("tipo")
+            
+            # Actualizar en descubiertos
+            for a in self.datos_db["articulos_descubiertos"]:
+                if a["id"] == aid:
+                    if tipo == "save":
+                        a["respaldos"] = a.get("respaldos", 0) + 1
+                    elif tipo == "remove":
+                        a["respaldos"] = max(0, a.get("respaldos", 0) - 1)
+                    if self.db:
+                        self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", (aid, json.dumps(a, ensure_ascii=False)))
+                        self.db.conn.commit()
+                    break
+                    
+            # Actualizar en mis_articulos si soy el autor
+            if aid in self.datos_db.get("mis_articulos", {}):
+                if tipo == "save":
+                    self.datos_db["mis_articulos"][aid]["respaldos"] = self.datos_db["mis_articulos"][aid].get("respaldos", 0) + 1
+                elif tipo == "remove":
+                    self.datos_db["mis_articulos"][aid]["respaldos"] = max(0, self.datos_db["mis_articulos"][aid].get("respaldos", 0) - 1)
+                if self.db:
+                    self.db.cursor.execute("INSERT OR REPLACE INTO articulos_propios (id, datos) VALUES (?, ?)", (aid, json.dumps(self.datos_db["mis_articulos"][aid], ensure_ascii=False)))
+                    self.db.conn.commit()
+
+            # Actualizar la vista de lectura si está abierto
             if self.articulo_actual and self.articulo_actual["id"] == aid:
-                if art["tipo"] == "save":
+                if tipo == "save":
                     self.articulo_actual["respaldos"] = self.articulo_actual.get("respaldos", 0) + 1
-                elif art["tipo"] == "remove":
+                elif tipo == "remove":
                     self.articulo_actual["respaldos"] = max(0, self.articulo_actual.get("respaldos", 0) - 1)
                 self.mostrar_articulo_completo(self.articulo_actual)
+                
+            self._actualizar_top_articulos() # Refrescar el Top valorados
             return
 
         # 5. Actualización de perfil
@@ -1781,13 +1861,22 @@ class BlogNetWindow(QMainWindow):
             revocadas_lower = [r.strip().lower() for r in revocadas]
             art["etiquetas"] = [e for e in art.get("etiquetas", []) if e.strip().lower() not in revocadas_lower]
 
-        if not any(a["id"] == art["id"] for a in self.datos_db["articulos_descubiertos"]):
+        # NUEVO: Actualizar si ya existe, o agregar si es nuevo
+        existing_idx = next((i for i, a in enumerate(self.datos_db["articulos_descubiertos"]) if a["id"] == aid), None)
+        
+        if existing_idx is not None:
+            # Evitar que un anuncio sin 'respaldos' sobreescriba nuestro conteo local
+            if "respaldos" not in art or art["respaldos"] < self.datos_db["articulos_descubiertos"][existing_idx].get("respaldos", 0):
+                art["respaldos"] = self.datos_db["articulos_descubiertos"][existing_idx].get("respaldos", 0)
+            self.datos_db["articulos_descubiertos"][existing_idx] = art
+        else:
             self.datos_db["articulos_descubiertos"].append(art)
-            if self.db:
-                self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", 
-                                       (aid, json.dumps(art, ensure_ascii=False)))
-                self.db.conn.commit()
-            self.actualizar_paginacion()
+            
+        if self.db:
+            self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", 
+                                   (aid, json.dumps(art, ensure_ascii=False)))
+            self.db.conn.commit()
+        self.actualizar_paginacion()
 
     def _limpiar_articulo_borrado(self, aid):
         # 1. Limpiar de la memoria
@@ -1844,12 +1933,18 @@ class BlogNetWindow(QMainWindow):
         self.lbl_paginacion.setText(f"Página {self.pagina_actual} de {total_pags}, mostrando {min(total, self.articulos_por_pagina)} de {total} artículos")
 
         for art in art_filtrados[inicio:fin]:
+            # NUEVO: Buscar la imagen/texto en guardados, y si no está, en mis_articulos
             full_art = next((a for a in self.datos_db["articulos_guardados"].values() if a["id"] == art["id"]), None)
+            if not full_art:
+                full_art = self.datos_db.get("mis_articulos", {}).get(art["id"])
+                
             card = ArticleCard(art, full_art)
             card.clicked.connect(self.abrir_articulo)
             self.layout_tarjetas.addWidget(card)
-            self._actualizar_top_articulos()
-            self._actualizar_top_autores()
+            
+        # NUEVO: Actualizar los tops fuera del bucle para mejor rendimiento
+        self._actualizar_top_articulos()
+        self._actualizar_top_autores()
 
     def _pagina_anterior(self):
         if self.pagina_actual > 1:
@@ -2156,12 +2251,24 @@ class BlogNetWindow(QMainWindow):
         # Guardar en la base de datos
         for i, a in enumerate(self.datos_db["articulos_descubiertos"]):
             if a["id"] == aid:
+                # NUEVO: Preservar los contadores más altos para que no se borren
+                art["respaldos"] = max(art.get("respaldos", 0), a.get("respaldos", 0))
+                if len(a.get("likes", [])) > len(art.get("likes", [])):
+                    art["likes"] = a["likes"]
+                    
                 self.datos_db["articulos_descubiertos"][i] = art
                 if self.db:
                     self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", 
                                            (aid, json.dumps(art, ensure_ascii=False)))
                     self.db.conn.commit()
                 break
+                
+        # NUEVO: Asegurar que la copia en guardados también esté actualizada
+        if aid in self.datos_db.get("articulos_guardados", {}):
+            self.datos_db["articulos_guardados"][aid]["respaldos"] = art.get("respaldos", 0)
+            self.datos_db["articulos_guardados"][aid]["likes"] = art.get("likes", [])
+            if self.db:
+                self.db.guardar_articulo_guardado(self.datos_db["articulos_guardados"][aid])
         
         es_mio = art.get("autor") == self.network.local_id if self.network else False
         
@@ -2192,7 +2299,7 @@ class BlogNetWindow(QMainWindow):
         
         respaldos = art.get("respaldos", 0)
         if respaldos > 0:
-            self.lbl_respaldos.setText(f"⚡ Respaldado por {respaldos} nodo(s) activos")
+            self.lbl_respaldos.setText(f"💾 Respaldado por {respaldos} nodo(s) activos")
             self.lbl_respaldos.show()
         else:
             self.lbl_respaldos.hide()
@@ -2268,13 +2375,15 @@ class BlogNetWindow(QMainWindow):
         def puntaje(a):
             return len(a.get("likes", [])) + a.get("respaldos", 0)
             
-        # Usar un diccionario para evitar duplicados por ID
+        # Unificar artículos descubiertos y propios para que no falte ninguno
         unicos = {a["id"]: a for a in self.datos_db["articulos_descubiertos"]}
+        for aid, a in self.datos_db.get("mis_articulos", {}).items():
+            unicos[aid] = a
+            
         top = sorted(unicos.values(), key=puntaje, reverse=True)[:10]
         
         for art in top:
-            # Quitamos el truncado [:20] para que use todo el ancho
-            item = QListWidgetItem(f"★ {len(art.get('likes', []))} | ⚡ {art.get('respaldos', 0)} - {art.get('titulo', '')}")
+            item = QListWidgetItem(f"★ {len(art.get('likes', []))} | 💾 {art.get('respaldos', 0)} - {art.get('titulo', '')}")
             item.setData(Qt.ItemDataRole.UserRole, art)
             self.lista_top_articulos.addItem(item)
 
