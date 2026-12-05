@@ -367,3 +367,15 @@ class NetworkManager(QObject):
                 self.node.broadcast_json("tag_revoked", payload)
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
+
+    def sincronizar_red(self):
+        def _sync():
+            try:
+                for peer_id in self.node.peer_ids:
+                    self.node.send_json(peer_id, "sync_request", {
+                        "lapidas": [], "is_reply": False, "tags_revocadas": self.tags_revocadas
+                    })
+                print("🔄 Sincronización manual solicitada a la red.")
+            except Exception as e:
+                print(f"Error al sincronizar red: {e}")
+        threading.Thread(target=_sync, daemon=True).start()

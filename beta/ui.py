@@ -308,6 +308,12 @@ class BlogNetWindow(QMainWindow):
         layout_filtros.addWidget(self.btn_sorprendeme)
         
         layout_filtros.addStretch()
+
+        self.btn_actualizar_red = QPushButton()
+        self.btn_actualizar_red.setIcon(qta.icon('fa5s.sync-alt', color='black' if not self.is_dark_mode else 'white'))
+        self.btn_actualizar_red.setToolTip("Actualizar desde la red")
+        self.btn_actualizar_red.clicked.connect(self._actualizar_desde_red)
+        layout_filtros.addWidget(self.btn_actualizar_red)
         layout_izq.addLayout(layout_filtros)
 
         self.scroll_descubrir = QScrollArea()
@@ -400,6 +406,11 @@ class BlogNetWindow(QMainWindow):
         else:
             # 3. Si no hay en las menos leídas, elegir cualquiera
             self.abrir_articulo(random.choice(articulos_ajenos))
+
+    def _actualizar_desde_red(self):
+        if self.network:
+            self.network.sincronizar_red()
+            QMessageBox.information(self, "Actualizando", "Buscando los últimos artículos en la red...\nEsto puede tardar unos segundos.")
 
     def _construir_tab_leyendo(self):
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -1658,10 +1669,23 @@ class BlogNetWindow(QMainWindow):
             aid = data.get("id")
             nombre = data.get("nombre_a_quitar")
             
-            # A) Si yo soy el autor, actualizo mi artículo original y lo vuelvo a publicar
+            # NUEVO: Guardar la revocación en la base de datos local para que sea permanente
+            if "etiquetas_revocadas" not in self.datos_db["config"]:
+                self.datos_db["config"]["etiquetas_revocadas"] = {}
+            if aid not in self.datos_db["config"]["etiquetas_revocadas"]:
+                self.datos_db["config"]["etiquetas_revocadas"][aid] = []
+            if nombre not in self.datos_db["config"]["etiquetas_revocadas"][aid]:
+                self.datos_db["config"]["etiquetas_revocadas"][aid].append(nombre)
+                if self.db:
+                    self.db.guardar_kv("etiquetas_revocadas", self.datos_db["config"]["etiquetas_revocadas"])
+
+            # A) Si yo soy el autor, actualizo mi artículo original y lo vuelvo a publicar (IGNORANDO MAYÚSCULAS)
             if aid in self.datos_db["mis_articulos"]:
-                if nombre in self.datos_db["mis_articulos"][aid].get("etiquetas", []):
-                    self.datos_db["mis_articulos"][aid]["etiquetas"].remove(nombre)
+                etiquetas_actuales = self.datos_db["mis_articulos"][aid].get("etiquetas", [])
+                etiquetas_filtradas = [e for e in etiquetas_actuales if e.strip().lower() != nombre.strip().lower()]
+                
+                if len(etiquetas_filtradas) != len(etiquetas_actuales):
+                    self.datos_db["mis_articulos"][aid]["etiquetas"] = etiquetas_filtradas
                     if self.db:
                         self.db.cursor.execute("INSERT OR REPLACE INTO articulos_propios (id, datos) VALUES (?, ?)", 
                                                (aid, json.dumps(self.datos_db["mis_articulos"][aid], ensure_ascii=False)))
@@ -1682,19 +1706,21 @@ class BlogNetWindow(QMainWindow):
                     }
                     self.network.publicar_articulo(anuncio)
 
-            # B) Actualizar la vista local en todos los listados
+            # B) Actualizar la vista local en todos los listados (IGNORANDO MAYÚSCULAS)
             for a in self.datos_db["articulos_descubiertos"]:
-                if a["id"] == aid and nombre in a.get("etiquetas", []):
-                    a["etiquetas"].remove(nombre)
+                if a["id"] == aid:
+                    a["etiquetas"] = [e for e in a.get("etiquetas", []) if e.strip().lower() != nombre.strip().lower()]
             
             if aid in self.datos_db["articulos_guardados"]:
-                if nombre in self.datos_db["articulos_guardados"][aid].get("etiquetas", []):
-                    self.datos_db["articulos_guardados"][aid]["etiquetas"].remove(nombre)
-                    if self.db:
-                        self.db.cursor.execute("INSERT OR REPLACE INTO articulos_guardados (id, datos) VALUES (?, ?)", 
-                                               (aid, json.dumps(self.datos_db["articulos_guardados"][aid], ensure_ascii=False)))
-                        self.db.conn.commit()
+                self.datos_db["articulos_guardados"][aid]["etiquetas"] = [
+                    e for e in self.datos_db["articulos_guardados"][aid].get("etiquetas", []) if e.strip().lower() != nombre.strip().lower()
+                ]
+                if self.db:
+                    self.db.cursor.execute("INSERT OR REPLACE INTO articulos_guardados (id, datos) VALUES (?, ?)", 
+                                           (aid, json.dumps(self.datos_db["articulos_guardados"][aid], ensure_ascii=False)))
+                    self.db.conn.commit()
 
+            # REFRESCAR LA PANTALLA AL INSTANTE (Para que el autor vea desaparecer la etiqueta)
             self.actualizar_paginacion()
             if self.articulo_actual and self.articulo_actual["id"] == aid:
                 self.mostrar_articulo_completo(self.articulo_actual)
@@ -1748,11 +1774,12 @@ class BlogNetWindow(QMainWindow):
                                        (autor_id, json.dumps(self.datos_db["perfiles_autores"][autor_id], ensure_ascii=False)))
                 self.db.conn.commit()
 
-        # --- FILTRO DE SEGURIDAD AL ENTRAR ---
+        # --- FILTRO DE SEGURIDAD AL ENTRAR (Ignorando mayúsculas/minúsculas) ---
         aid = art["id"]
         revocadas = self.network.tags_revocadas.get(aid, []) if self.network else []
         if revocadas:
-            art["etiquetas"] = [e for e in art.get("etiquetas", []) if e not in revocadas]
+            revocadas_lower = [r.strip().lower() for r in revocadas]
+            art["etiquetas"] = [e for e in art.get("etiquetas", []) if e.strip().lower() not in revocadas_lower]
 
         if not any(a["id"] == art["id"] for a in self.datos_db["articulos_descubiertos"]):
             self.datos_db["articulos_descubiertos"].append(art)
