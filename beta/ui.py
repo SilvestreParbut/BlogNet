@@ -1439,19 +1439,29 @@ class BlogNetWindow(QMainWindow):
 
         self.datos_db["articulos_guardados"][aid] = art_a_guardar
         
-        # --- NUEVO: Sumar el respaldo en las listas locales ---
+        # --- NUEVO: Sumar el respaldo usando una lista de IDs para no duplicar ---
         for a in self.datos_db["articulos_descubiertos"]:
             if a["id"] == aid:
-                a["respaldos"] = a.get("respaldos", 0) + 1
-                art_a_guardar["respaldos"] = a["respaldos"] # <-- Sincroniza la copia
+                if "respaldos_peers" not in a: a["respaldos_peers"] = []
+                if self.network.local_id not in a["respaldos_peers"]:
+                    a["respaldos_peers"].append(self.network.local_id)
+                a["respaldos"] = len(a["respaldos_peers"])
+                
+                art_a_guardar["respaldos"] = a["respaldos"]
+                art_a_guardar["respaldos_peers"] = a["respaldos_peers"]
                 if self.db:
                     self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", (aid, json.dumps(a, ensure_ascii=False)))
                     self.db.conn.commit()
                 break
                 
         if aid in self.datos_db.get("mis_articulos", {}):
-            self.datos_db["mis_articulos"][aid]["respaldos"] = self.datos_db["mis_articulos"][aid].get("respaldos", 0) + 1
-            art_a_guardar["respaldos"] = max(art_a_guardar.get("respaldos", 0), self.datos_db["mis_articulos"][aid]["respaldos"]) # <-- Sincroniza la copia
+            if "respaldos_peers" not in self.datos_db["mis_articulos"][aid]: self.datos_db["mis_articulos"][aid]["respaldos_peers"] = []
+            if self.network.local_id not in self.datos_db["mis_articulos"][aid]["respaldos_peers"]:
+                self.datos_db["mis_articulos"][aid]["respaldos_peers"].append(self.network.local_id)
+            self.datos_db["mis_articulos"][aid]["respaldos"] = len(self.datos_db["mis_articulos"][aid]["respaldos_peers"])
+            
+            art_a_guardar["respaldos"] = self.datos_db["mis_articulos"][aid]["respaldos"]
+            art_a_guardar["respaldos_peers"] = self.datos_db["mis_articulos"][aid]["respaldos_peers"]
             if self.db:
                 self.db.cursor.execute("INSERT OR REPLACE INTO articulos_propios (id, datos) VALUES (?, ?)", (aid, json.dumps(self.datos_db["mis_articulos"][aid], ensure_ascii=False)))
                 self.db.conn.commit()
@@ -1589,29 +1599,28 @@ class BlogNetWindow(QMainWindow):
 
     def actualizar_like_en_vivo(self, value):
         aid = value.get("id")
-        peer_que_vota = value.get("peer")
+        peer = value.get("peer")
+        if not aid or not peer: return
         
+        # 1. Actualizar en descubiertos
+        for a in self.datos_db["articulos_descubiertos"]:
+            if a["id"] == aid:
+                if "likes" not in a: a["likes"] = []
+                if peer not in a["likes"]:
+                    a["likes"].append(peer)
+                    if self.db:
+                        self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", (aid, json.dumps(a, ensure_ascii=False)))
+                        self.db.conn.commit()
+                break
+                
+        # 2. Actualizar artículo actual si está abierto
         if self.articulo_actual and self.articulo_actual["id"] == aid:
-            likes = self.articulo_actual.get("likes", [])
-            if peer_que_vota not in likes:
-                likes.append(peer_que_vota)
-                self.articulo_actual["likes"] = likes
-                self.lbl_count.setText(f"({len(likes)})")
-                if self.db:
-                    self.db.guardar_like(aid, likes)
-                    
-                # NUEVO: Actualizar memoria y refrescar
-                for a in self.datos_db["articulos_descubiertos"]:
-                    if a["id"] == aid:
-                        a["likes"] = likes
-                        break
-                if aid in self.datos_db.get("mis_articulos", {}):
-                    self.datos_db["mis_articulos"][aid]["likes"] = likes
-                if aid in self.datos_db.get("articulos_guardados", {}):
-                    self.datos_db["articulos_guardados"][aid]["likes"] = likes
-                    
-                self.actualizar_paginacion()
-                self._actualizar_top_articulos()
+            if peer not in self.articulo_actual.get("likes", []):
+                self.articulo_actual["likes"].append(peer)
+                self.lbl_count.setText(f"({len(self.articulo_actual['likes'])})")
+                
+        self.actualizar_paginacion()
+        self._actualizar_top_articulos()
 
     def _logica_seguir(self, respaldar=False):
         autor_id = getattr(self, 'autor_perfil_actual', None)
@@ -1794,14 +1803,20 @@ class BlogNetWindow(QMainWindow):
         if art.get("is_ping"):
             aid = art["id"]
             tipo = art.get("tipo")
+            peer = art.get("peer")
             
             # Actualizar en descubiertos
             for a in self.datos_db["articulos_descubiertos"]:
                 if a["id"] == aid:
+                    if "respaldos_peers" not in a: a["respaldos_peers"] = []
                     if tipo == "save":
-                        a["respaldos"] = a.get("respaldos", 0) + 1
+                        if peer not in a["respaldos_peers"]:
+                            a["respaldos_peers"].append(peer)
                     elif tipo == "remove":
-                        a["respaldos"] = max(0, a.get("respaldos", 0) - 1)
+                        if peer in a["respaldos_peers"]:
+                            a["respaldos_peers"].remove(peer)
+                    a["respaldos"] = len(a["respaldos_peers"])
+                    
                     if self.db:
                         self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", (aid, json.dumps(a, ensure_ascii=False)))
                         self.db.conn.commit()
@@ -1809,23 +1824,32 @@ class BlogNetWindow(QMainWindow):
                     
             # Actualizar en mis_articulos si soy el autor
             if aid in self.datos_db.get("mis_articulos", {}):
+                if "respaldos_peers" not in self.datos_db["mis_articulos"][aid]: self.datos_db["mis_articulos"][aid]["respaldos_peers"] = []
                 if tipo == "save":
-                    self.datos_db["mis_articulos"][aid]["respaldos"] = self.datos_db["mis_articulos"][aid].get("respaldos", 0) + 1
+                    if peer not in self.datos_db["mis_articulos"][aid]["respaldos_peers"]:
+                        self.datos_db["mis_articulos"][aid]["respaldos_peers"].append(peer)
                 elif tipo == "remove":
-                    self.datos_db["mis_articulos"][aid]["respaldos"] = max(0, self.datos_db["mis_articulos"][aid].get("respaldos", 0) - 1)
+                    if peer in self.datos_db["mis_articulos"][aid]["respaldos_peers"]:
+                        self.datos_db["mis_articulos"][aid]["respaldos_peers"].remove(peer)
+                self.datos_db["mis_articulos"][aid]["respaldos"] = len(self.datos_db["mis_articulos"][aid]["respaldos_peers"])
+                
                 if self.db:
                     self.db.cursor.execute("INSERT OR REPLACE INTO articulos_propios (id, datos) VALUES (?, ?)", (aid, json.dumps(self.datos_db["mis_articulos"][aid], ensure_ascii=False)))
                     self.db.conn.commit()
 
             # Actualizar la vista de lectura si está abierto
             if self.articulo_actual and self.articulo_actual["id"] == aid:
+                if "respaldos_peers" not in self.articulo_actual: self.articulo_actual["respaldos_peers"] = []
                 if tipo == "save":
-                    self.articulo_actual["respaldos"] = self.articulo_actual.get("respaldos", 0) + 1
+                    if peer not in self.articulo_actual["respaldos_peers"]:
+                        self.articulo_actual["respaldos_peers"].append(peer)
                 elif tipo == "remove":
-                    self.articulo_actual["respaldos"] = max(0, self.articulo_actual.get("respaldos", 0) - 1)
+                    if peer in self.articulo_actual["respaldos_peers"]:
+                        self.articulo_actual["respaldos_peers"].remove(peer)
+                self.articulo_actual["respaldos"] = len(self.articulo_actual["respaldos_peers"])
                 self.mostrar_articulo_completo(self.articulo_actual)
                 
-            self._actualizar_top_articulos() # Refrescar el Top valorados
+            self.actualizar_paginacion()
             return
 
         # 5. Actualización de perfil
@@ -1861,15 +1885,32 @@ class BlogNetWindow(QMainWindow):
             revocadas_lower = [r.strip().lower() for r in revocadas]
             art["etiquetas"] = [e for e in art.get("etiquetas", []) if e.strip().lower() not in revocadas_lower]
 
-        # NUEVO: Actualizar si ya existe, o agregar si es nuevo
+        # NUEVO: Fusionar datos globales (Likes y Respaldos) al sincronizar
         existing_idx = next((i for i, a in enumerate(self.datos_db["articulos_descubiertos"]) if a["id"] == aid), None)
         
         if existing_idx is not None:
-            # Evitar que un anuncio sin 'respaldos' sobreescriba nuestro conteo local
-            if "respaldos" not in art or art["respaldos"] < self.datos_db["articulos_descubiertos"][existing_idx].get("respaldos", 0):
-                art["respaldos"] = self.datos_db["articulos_descubiertos"][existing_idx].get("respaldos", 0)
+            existing = self.datos_db["articulos_descubiertos"][existing_idx]
+            
+            # Fusionar Likes (evitar duplicados por ID de peer)
+            if "likes" not in art: art["likes"] = []
+            for like_peer in existing.get("likes", []):
+                if like_peer not in art["likes"]:
+                    art["likes"].append(like_peer)
+                    
+            # Fusionar Respaldos (evitar duplicados por ID de peer)
+            if "respaldos_peers" not in art: art["respaldos_peers"] = []
+            for save_peer in existing.get("respaldos_peers", []):
+                if save_peer not in art["respaldos_peers"]:
+                    art["respaldos_peers"].append(save_peer)
+            
+            # Recalcular el número entero de respaldos para la interfaz
+            art["respaldos"] = len(art["respaldos_peers"])
+            
             self.datos_db["articulos_descubiertos"][existing_idx] = art
         else:
+            if "likes" not in art: art["likes"] = []
+            if "respaldos_peers" not in art: art["respaldos_peers"] = []
+            art["respaldos"] = len(art["respaldos_peers"])
             self.datos_db["articulos_descubiertos"].append(art)
             
         if self.db:

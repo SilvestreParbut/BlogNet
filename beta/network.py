@@ -65,6 +65,7 @@ class NetworkManager(QObject):
         self.node.on_json("tag_notification", self._al_recibir_tag_notification)
         self.node.on_json("collection_notification", self._al_recibir_notificacion_coleccion)
         self.node.on_json("tag_revoked", self._al_recibir_tag_revoked)
+        self.node.subscribe("blog:actividad", self._al_recibir_actividad)
             
     def _al_conectar_peer(self, peer_id):
         print(f"🟢 ¡NUEVO PAR CONECTADO (PyQt)!: {peer_id[:12]}...")
@@ -95,6 +96,11 @@ class NetworkManager(QObject):
         if self.datos_db:
             for art in self.datos_db.get("mis_articulos", {}).values():
                 catalogo.append(art)
+            for art in self.datos_db.get("articulos_guardados", {}).values():
+                catalogo.append(art)
+            for art in self.datos_db.get("articulos_descubiertos", []):
+                if art["id"] not in [c["id"] for c in catalogo]:
+                    catalogo.append(art)
             respaldos = list(self.datos_db.get("articulos_guardados", {}).keys())
             
         respuesta = {
@@ -219,7 +225,8 @@ class NetworkManager(QObject):
     def enviar_like(self, articulo_id, autor_id):
         def _enviar():
             try:
-                payload = {"id": articulo_id, "peer": self.local_id}
+                payload = {"id": articulo_id, "peer": self.local_id, "tipo": "like"}
+                self.node.publish("blog:actividad", json.dumps(payload).encode())
                 self.node.send_json(autor_id, "like_article", payload)
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
@@ -326,7 +333,9 @@ class NetworkManager(QObject):
 
     def publicar_backup(self, articulo_id):
         def _enviar():
-            try: self.node.publish("blog:backups", json.dumps({"id": articulo_id, "peer": self.local_id}).encode())
+            try:
+                payload = {"id": articulo_id, "peer": self.local_id, "tipo": "backup"}
+                self.node.publish("blog:actividad", json.dumps(payload).encode())
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
 
@@ -351,6 +360,16 @@ class NetworkManager(QObject):
                 self.tags_revocadas[articulo_id].append(nombre_a_quitar)
             # Emitimos señal a la interfaz para que actualice
             self.nuevo_articulo_recibido.emit({"is_tag_revoked": True, "data": value})
+
+    def _al_recibir_actividad(self, peer_id, topic, data):
+        try:
+            msg = json.loads(data.decode())
+            if msg.get("tipo") == "like":
+                self.like_recibido.emit(msg)
+            elif msg.get("tipo") == "backup":
+                self.nuevo_articulo_recibido.emit({"id": msg["id"], "is_ping": True, "peer": msg["peer"], "tipo": "save"})
+        except Exception:
+            pass
 
     def publicar_follow_ping(self, autor_id, nombre_seguidor):
         def _enviar():
