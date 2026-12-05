@@ -1647,46 +1647,18 @@ class BlogNetWindow(QMainWindow):
                 
                 if not any(n.get("articulo_id") == notif["articulo_id"] for n in self.datos_db["config"]["notificaciones_etiquetas"]):
                     self.datos_db["config"]["notificaciones_etiquetas"].append(notif)
-                    if self.db:
-                        self.db.guardar_kv("notificaciones_etiquetas", self.datos_db["config"]["notificaciones_etiquetas"])
+                    if self.db: self.db.guardar_kv("notificaciones_etiquetas", self.datos_db["config"]["notificaciones_etiquetas"])
                 
                 self._refrescar_notificaciones()
                 self.tabs.setTabText(5, "Avisos (¡Nuevo!)")
 
-        # 2. Avisos de seguidores
-        if art.get("is_follow_ping"):
-            msg = f"👤 {art.get('nombre')} te ha empezado a {art.get('tipo')}"
-            notif = {"tipo": "seguidor", "titulo": msg}
-            if "notificaciones_etiquetas" not in self.datos_db["config"]:
-                self.datos_db["config"]["notificaciones_etiquetas"] = []
-            self.datos_db["config"]["notificaciones_etiquetas"].append(notif)
-            if self.db: self.db.guardar_kv("notificaciones_etiquetas", self.datos_db["config"]["notificaciones_etiquetas"])
-            self._refrescar_notificaciones()
-            return
-
-        # 3. Avisos de respaldos
-        if art.get("is_ping"):
-            aid = art["id"]
-            if self.articulo_actual and self.articulo_actual["id"] == aid:
-                if art["tipo"] == "save":
-                    self.articulo_actual["respaldos"] = self.articulo_actual.get("respaldos", 0) + 1
-                elif art["tipo"] == "remove":
-                    self.articulo_actual["respaldos"] = max(0, self.articulo_actual.get("respaldos", 0) - 1)
-                self.mostrar_articulo_completo(self.articulo_actual)
-            return
-
-        # 4. Actualización de perfil
-        if art.get("is_profile_update"):
-            if self.articulo_actual and self.articulo_actual.get("autor") == art["data"]["autor"]:
-                self._abrir_perfil_autor(art["data"]["autor"])
-            return
-
-        # 5. Revocación de etiqueta
+        # 2. Revocación de etiqueta
         if art.get("is_tag_revoked"):
             data = art["data"]
             aid = data.get("id")
             nombre = data.get("nombre_a_quitar")
             
+            # A) Si yo soy el autor, actualizo mi artículo original y lo vuelvo a publicar
             if aid in self.datos_db["mis_articulos"]:
                 if nombre in self.datos_db["mis_articulos"][aid].get("etiquetas", []):
                     self.datos_db["mis_articulos"][aid]["etiquetas"].remove(nombre)
@@ -1694,7 +1666,23 @@ class BlogNetWindow(QMainWindow):
                         self.db.cursor.execute("INSERT OR REPLACE INTO articulos_propios (id, datos) VALUES (?, ?)", 
                                                (aid, json.dumps(self.datos_db["mis_articulos"][aid], ensure_ascii=False)))
                         self.db.conn.commit()
+                    
+                    # RE-PUBLICAR EL ARTÍCULO CORREGIDO A LA RED
+                    art_original = self.datos_db["mis_articulos"][aid]
+                    anuncio = {
+                        "id": art_original["id"], "titulo": art_original["titulo"], "etiquetas": art_original["etiquetas"],
+                        "tematica": art_original["tematica"], "autor": self.network.local_id, 
+                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"),
+                        "autor_descripcion": self.datos_db["config"].get("mi_descripcion", ""),
+                        "autor_horario": self.datos_db["config"].get("mi_horario", ""),
+                        "autor_utc_offset": self.datos_db["config"].get("mi_utc_offset", 0.0),
+                        "idioma": art_original.get("idioma", "Español"), "is_update": True, 
+                        "likes": art_original.get("likes", []), "respaldos": 0,
+                        "host": self.network.obtener_ip_local(), "port": self.network.obtener_puerto()
+                    }
+                    self.network.publicar_articulo(anuncio)
 
+            # B) Actualizar la vista local en todos los listados
             for a in self.datos_db["articulos_descubiertos"]:
                 if a["id"] == aid and nombre in a.get("etiquetas", []):
                     a["etiquetas"].remove(nombre)
@@ -1710,6 +1698,34 @@ class BlogNetWindow(QMainWindow):
             self.actualizar_paginacion()
             if self.articulo_actual and self.articulo_actual["id"] == aid:
                 self.mostrar_articulo_completo(self.articulo_actual)
+            return
+
+        # 3. Avisos de seguidores
+        if art.get("is_follow_ping"):
+            msg = f"👤 {art.get('nombre')} te ha empezado a {art.get('tipo')}"
+            notif = {"tipo": "seguidor", "titulo": msg}
+            if "notificaciones_etiquetas" not in self.datos_db["config"]:
+                self.datos_db["config"]["notificaciones_etiquetas"] = []
+            self.datos_db["config"]["notificaciones_etiquetas"].append(notif)
+            if self.db: self.db.guardar_kv("notificaciones_etiquetas", self.datos_db["config"]["notificaciones_etiquetas"])
+            self._refrescar_notificaciones()
+            return
+
+        # 4. Avisos de respaldos
+        if art.get("is_ping"):
+            aid = art["id"]
+            if self.articulo_actual and self.articulo_actual["id"] == aid:
+                if art["tipo"] == "save":
+                    self.articulo_actual["respaldos"] = self.articulo_actual.get("respaldos", 0) + 1
+                elif art["tipo"] == "remove":
+                    self.articulo_actual["respaldos"] = max(0, self.articulo_actual.get("respaldos", 0) - 1)
+                self.mostrar_articulo_completo(self.articulo_actual)
+            return
+
+        # 5. Actualización de perfil
+        if art.get("is_profile_update"):
+            if self.articulo_actual and self.articulo_actual.get("autor") == art["data"]["autor"]:
+                self._abrir_perfil_autor(art["data"]["autor"])
             return
 
         # 6. Artículos nuevos normales
@@ -1742,7 +1758,7 @@ class BlogNetWindow(QMainWindow):
             self.datos_db["articulos_descubiertos"].append(art)
             if self.db:
                 self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", 
-                                       (art["id"], json.dumps(art, ensure_ascii=False)))
+                                       (aid, json.dumps(art, ensure_ascii=False)))
                 self.db.conn.commit()
             self.actualizar_paginacion()
 
@@ -2364,7 +2380,8 @@ class BlogNetWindow(QMainWindow):
             except: pass
 
             # 3. Actualizar la red localmente (para que el filtro actúe desde ya)
-            self.network.tags_revocadas.setdefault(aid, []).append(mi_nombre)
+            if aid not in self.network.tags_revocadas: self.network.tags_revocadas[aid] = []
+            if mi_nombre not in self.network.tags_revocadas[aid]: self.network.tags_revocadas[aid].append(mi_nombre)
 
             # 4. Actualizar la interfaz
             self.recibir_nuevo_articulo({"is_tag_revoked": True, "data": mensaje})

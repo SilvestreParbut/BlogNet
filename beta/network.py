@@ -86,7 +86,9 @@ class NetworkManager(QObject):
         for aid, nombres in tags_remotas.items():
             if aid not in self.tags_revocadas: self.tags_revocadas[aid] = []
             for n in nombres:
-                if n not in self.tags_revocadas[aid]: self.tags_revocadas[aid].append(n)
+                if n not in self.tags_revocadas[aid]: 
+                    self.tags_revocadas[aid].append(n)
+                    self.nuevo_articulo_recibido.emit({"is_tag_revoked": True, "data": {"id": aid, "nombre_a_quitar": n}})
 
         catalogo = []
         respaldos = []

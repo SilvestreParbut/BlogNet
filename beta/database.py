@@ -48,10 +48,13 @@ class DatabaseManager:
             for clave, valor in self.cursor.fetchall():
                 datos["config"][clave] = json.loads(valor)
 
+            # Asegurarnos de que etiquetas_revocadas exista
+            if "etiquetas_revocadas" not in datos["config"]:
+                datos["config"]["etiquetas_revocadas"] = {}
+
             self.cursor.execute("SELECT id, datos FROM articulos_propios")
             datos["mis_articulos"] = {r[0]: json.loads(r[1]) for r in self.cursor.fetchall()}
             
-            # Limpiamos los descubiertos en cada arranque para evitar fantasmas de sesiones pasadas
             self.cursor.execute("DELETE FROM articulos_descubiertos")
             self.conn.commit()
             datos["articulos_descubiertos"] = []
