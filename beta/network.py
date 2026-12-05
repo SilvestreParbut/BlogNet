@@ -94,13 +94,11 @@ class NetworkManager(QObject):
         catalogo = []
         respaldos = []
         if self.datos_db:
-            for art in self.datos_db.get("mis_articulos", {}).values():
-                catalogo.append(art)
-            for art in self.datos_db.get("articulos_guardados", {}).values():
-                catalogo.append(art)
-            for art in self.datos_db.get("articulos_descubiertos", []):
-                if art["id"] not in [c["id"] for c in catalogo]:
-                    catalogo.append(art)
+            todos = {}
+            for art in self.datos_db.get("mis_articulos", {}).values(): todos[art["id"]] = art
+            for art in self.datos_db.get("articulos_guardados", {}).values(): todos[art["id"]] = art
+            for art in self.datos_db.get("articulos_descubiertos", []): todos[art["id"]] = art
+            catalogo = list(todos.values())
             respaldos = list(self.datos_db.get("articulos_guardados", {}).keys())
             
         respuesta = {
@@ -256,8 +254,9 @@ class NetworkManager(QObject):
 
     def _al_recibir_save_ping(self, peer_id, value):
         aid = value.get("id")
+        peers_remotos = value.get("respaldos_peers", [])
         if aid:
-            self.nuevo_articulo_recibido.emit({"id": aid, "is_ping": True, "peer": peer_id, "tipo": "save"})
+            self.nuevo_articulo_recibido.emit({"id": aid, "is_ping": True, "peer": peer_id, "tipo": "save", "respaldos_peers": peers_remotos})
 
     def _al_recibir_remove_ping(self, peer_id, value):
         aid = value.get("id")
@@ -273,7 +272,10 @@ class NetworkManager(QObject):
 
     def enviar_remove_ping(self, articulo_id, autor_id):
         def _enviar():
-            try: self.node.send_json(autor_id, "remove_ping", {"id": articulo_id})
+            try:
+                self.node.send_json(autor_id, "remove_ping", {"id": articulo_id})
+                payload = {"id": articulo_id, "peer": self.local_id, "tipo": "remove_backup"}
+                self.node.publish("blog:actividad", json.dumps(payload).encode())
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
 
@@ -325,16 +327,16 @@ class NetworkManager(QObject):
             except: pass
         threading.Thread(target=_enviar, daemon=True).start()
 
-    def enviar_save_ping(self, articulo_id, autor_id):
+    def enviar_save_ping(self, articulo_id, autor_id, respaldos_peers):
         def _enviar():
-            try: self.node.send_json(autor_id, "save_ping", {"id": articulo_id})
+            try: self.node.send_json(autor_id, "save_ping", {"id": articulo_id, "respaldos_peers": respaldos_peers})
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
 
-    def publicar_backup(self, articulo_id):
+    def publicar_backup(self, articulo_id, respaldos_peers):
         def _enviar():
             try:
-                payload = {"id": articulo_id, "peer": self.local_id, "tipo": "backup"}
+                payload = {"id": articulo_id, "peer": self.local_id, "tipo": "backup", "respaldos_peers": respaldos_peers}
                 self.node.publish("blog:actividad", json.dumps(payload).encode())
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
@@ -367,7 +369,9 @@ class NetworkManager(QObject):
             if msg.get("tipo") == "like":
                 self.like_recibido.emit(msg)
             elif msg.get("tipo") == "backup":
-                self.nuevo_articulo_recibido.emit({"id": msg["id"], "is_ping": True, "peer": msg["peer"], "tipo": "save"})
+                self.nuevo_articulo_recibido.emit({"id": msg["id"], "is_ping": True, "peer": msg["peer"], "tipo": "save", "respaldos_peers": msg.get("respaldos_peers", [])})
+            elif msg.get("tipo") == "remove_backup":
+                self.nuevo_articulo_recibido.emit({"id": msg["id"], "is_ping": True, "peer": msg["peer"], "tipo": "remove"})
         except Exception:
             pass
 
