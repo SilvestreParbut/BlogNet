@@ -1,19 +1,34 @@
 import sys
+import os
 from PyQt6.QtWidgets import QApplication
+from PyQt6.QtGui import QIcon  # <-- Importamos QIcon
 from database import DatabaseManager
 from network import NetworkManager
 from ui import BlogNetWindow
 import config
 
+# NUEVA FUNCIÓN: Encuentra el ícono tanto en desarrollo como en el .exe
+def resource_path(relative_path):
+    try:
+        base_path = sys._MEIPASS
+    except Exception:
+        base_path = os.path.abspath(".")
+    return os.path.join(base_path, relative_path)
+
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    
+    # NUEVO: Asignar el ícono a la ventana
+    icono_path = resource_path("icon.png")
+    if os.path.exists(icono_path):
+        app.setWindowIcon(QIcon(icono_path))
     
     # 1. Cargar la base de datos
     db = DatabaseManager(config.ARCHIVO_DB)
     datos_db = db.cargar_todo()
     
-    # 2. Iniciar la red (ahora le decimos dónde están los datos)
+    # 2. Iniciar la red
     net = NetworkManager(datos_db=datos_db)
     
     # 3. Iniciar la ventana

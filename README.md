@@ -17,10 +17,10 @@ BlogNet is our gift to the world, demonstrating the possibility of an internet t
 - Follow and back up an author: whenever both you and the author are online, BlogNet will request an updated catalog of their articles—including any subsequent edits. In doing so, you become a replica of their content, keeping it available online even when the original author is offline. - You can create thematic collections of your downloaded articles—a sort of "reading playlist" (a "readlist," perhaps?)—which other users can download from your profile in EPUB format. In this way, you become a content curator—your own personal "Reader's Digest."
 - You can tag other authors using the same tags you apply to topics; however, any tagged individual has the unilateral right to remove that tag without prior notice.
 - You have a "right to digital oblivion": if you decide that an article should no longer be available, deleting it sends a signal across the entire network. The next time a user who has saved one of your articles connects to the platform, they will receive a notification to remove that item, which will then happen automatically—no further action required.
+
 ## Planned features:
-- Integrate a translation engine so that articles can be read regardless of their original language (Argos translate).
 - Develop a version for macOS.
-- Translate the interface into all European languages, as well as Arabic, Japanese, and Chinese.
+
 
 ## Installation (Windows)
 The app is portable, just execute blognet.exe
