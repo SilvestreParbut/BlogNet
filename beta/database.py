@@ -94,3 +94,11 @@ class DatabaseManager:
             self.conn.commit()
         except Exception as e:
             print(f"Error guardando like: {e}")
+
+    def limpiar_espacio_muerto(self):
+        try:
+            self.cursor.execute("VACUUM")
+            self.conn.commit()
+            print("🧹 Base de datos compactada. Imágenes huérfanas eliminadas.")
+        except Exception as e:
+            print(f"Error al compactar la base de datos: {e}")

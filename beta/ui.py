@@ -17,7 +17,8 @@ import qtawesome as qta
 class ArticleCard(QFrame):
     clicked = pyqtSignal(dict)
 
-    def __init__(self, art, full_art=None):
+    def __init__(self, art, full_art=None, idioma="es"):
+        self._t = lambda texto: TRADUCCIONES.get(idioma, {}).get(texto, texto)
         super().__init__()
         self.art = art
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -32,25 +33,37 @@ class ArticleCard(QFrame):
         text_layout.setSpacing(6)
         text_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-        autor = art.get("autor_nombre", "Desconocido")
+        autor = art.get("autor_nombre", self._t("Desconocido"))
         fecha_str = art.get("id", "").split("-")[-1]
         try:
-            fecha = time.strftime('%d de %b', time.localtime(int(fecha_str)))
+            ts = int(fecha_str)
+            tm = time.localtime(ts)
+            dia = tm.tm_mday
+            mes_idx = tm.tm_mon - 1
+            # Usamos el mes en inglés como llave base
+            meses_base = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+            mes_traducido = self._t(meses_base[mes_idx])
+            
+            if idioma == "en":
+                fecha = f"{mes_traducido} {dia}"
+            else:
+                fecha = f"{dia} de {mes_traducido}"
         except:
-            fecha = "Hace poco"
+            fecha = self._t("Hace poco")
         
         lbl_autor = QLabel(f"👤 {autor}  ·  {fecha}")
         lbl_autor.setObjectName("lblAutorFecha")
         text_layout.addWidget(lbl_autor)
 
-        lbl_titulo = QLabel(art.get("titulo", "Sin título"))
+        lbl_titulo = QLabel(art.get("titulo", self._t("Sin título")))
         font_titulo = QFont("Helvetica", 18, QFont.Weight.Bold)
         lbl_titulo.setFont(font_titulo)
         lbl_titulo.setWordWrap(True)
+        lbl_titulo.setMaximumHeight(80) # Limita a unas 3-4 líneas máximo
         lbl_titulo.setObjectName("lblTituloCard")
         text_layout.addWidget(lbl_titulo)
 
-        snippet = "Abre el artículo para leer más..."
+        snippet = self._t("Abre el artículo para leer más...")
         if full_art and isinstance(full_art.get("contenido"), dict):
             if "html" in full_art["contenido"]:
                 html_limpio = re.sub(r'<style.*?</style>', '', full_art["contenido"]["html"], flags=re.DOTALL)
@@ -68,12 +81,14 @@ class ArticleCard(QFrame):
 
         likes = len(art.get("likes", []))
         respaldos = art.get("respaldos", 0)
+        idioma_art = art.get("idioma", "Español")
         
         etiquetas = ", ".join(art.get("etiquetas", []))
-        texto_meta = f"Categoría: {art.get('tematica', 'N/A').capitalize()}"
+        cat_traducida = self._t(art.get('tematica', 'N/A').capitalize())
+        texto_meta = f"{self._t('Categoría:')} {cat_traducida}"
         if etiquetas:
-            texto_meta += f"   |   Etiquetas: {etiquetas}"
-        texto_meta += f"   |   ★ {likes}   🖫 {respaldos} respaldos"
+            texto_meta += f"   |   {self._t('Etiquetas:')} {etiquetas}"
+        texto_meta += f"   |   ★ {likes}   🖫 {respaldos} {self._t('respaldos')}   |   {self._t('Idioma:')} {self._t(idioma_art)}"
         
         lbl_metricas = QLabel(texto_meta)
         lbl_metricas.setObjectName("lblMetricas")
@@ -122,7 +137,7 @@ class BlogNetWindow(QMainWindow):
         self.network = network
         self.idioma_actual = self.datos_db["config"].get("idioma_actual", "es")
         
-        self.setWindowTitle("BlogNet — Red Descentralizada")
+        self.setWindowTitle(self._t("BlogNet — Red Descentralizada"))
         self.resize(1200, 800)
         self.is_dark_mode = False
         self.pagina_actual = 1
@@ -131,7 +146,7 @@ class BlogNetWindow(QMainWindow):
         self.articulo_actual = None
         self.tamano_fuente_lectura = 16
         self.filtro_categoria_actual = "Todas"
-        self.filtro_idioma_actual = "Todos"
+        self.filtro_idioma_actual = "Todos los idiomas"
         self.filtro_etiqueta_actual = ""
         self.editando_id = None
         self.editando_id = None
@@ -146,16 +161,30 @@ class BlogNetWindow(QMainWindow):
         self.tabs = QTabWidget()
         main_layout.addWidget(self.tabs)
 
+        # --- NUEVO: Selector de Idioma de la interfaz ---
+        self.combo_idioma_ui = QComboBox()
+        self.combo_idioma_ui.setCursor(Qt.CursorShape.PointingHandCursor)
+        for cod, nom in MAPEO_IDIOMAS.items():
+            self.combo_idioma_ui.addItem(nom, cod)
+        
+        # Seleccionar el idioma actual guardado
+        idx = self.combo_idioma_ui.findData(self.idioma_actual)
+        if idx >= 0: self.combo_idioma_ui.setCurrentIndex(idx)
+        
+        self.combo_idioma_ui.currentIndexChanged.connect(self._cambiar_idioma_ui)
+        # ------------------------------------------------
+
         self.btn_tema = QPushButton(self._t("Cambiar Tema"))
         self.btn_tema.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_tema.setObjectName("btnTema")
         self.btn_tema.clicked.connect(self.toggle_dark_mode)
+        
         corner_widget = QWidget()
         corner_layout = QHBoxLayout(corner_widget)
         corner_layout.setContentsMargins(5, 0, 5, 0)
+        corner_layout.addWidget(self.combo_idioma_ui) # <-- Agregamos el combo aquí
         corner_layout.addWidget(self.btn_tema)
         self.tabs.setCornerWidget(corner_widget, Qt.Corner.TopRightCorner)
-
         self.tab_descubrir = QWidget()
         self.tab_leyendo = QWidget()
         self.tab_redactar = QWidget()
@@ -186,6 +215,7 @@ class BlogNetWindow(QMainWindow):
             self.network.articulo_borrado.connect(self._limpiar_articulo_borrado)
 
         self._conectar_botones()
+        self.tabs.currentChanged.connect(self._al_cambiar_pestana)
         self._aplicar_estilo()
 
     def _conectar_botones(self):
@@ -202,6 +232,11 @@ class BlogNetWindow(QMainWindow):
         self.texto_lectura.mousePressEvent = self._texto_mouse_press
         self.lbl_heart.mousePressEvent = self._dar_me_gusta
         self.lbl_count.mousePressEvent = self._dar_me_gusta
+
+    def _al_cambiar_pestana(self, index):
+        # Si el usuario entra a la pestaña de Avisos (índice 5), quitamos el (¡Nuevo!)
+        if index == 5:
+            self.tabs.setTabText(5, self._t("Avisos"))
 
     def _t(self, texto):
         return TRADUCCIONES.get(self.idioma_actual, {}).get(texto, texto)
@@ -222,10 +257,10 @@ class BlogNetWindow(QMainWindow):
                 QScrollBar::handle:vertical {{ background: #444; border-radius: 6px; min-height: 20px; }}
                 QFrame#articleCard {{ background-color: #1e1e1e; border: none; border-radius: 10px; }}
                 QFrame#articleCard:hover {{ background-color: #252525; }}
-                QLabel#lblAutorFecha {{ color: #888; font-size: 12px; }}
+                QLabel#lblAutorFecha {{ color: #c0c0c0; font-size: 12px; }}
                 QLabel#lblTituloCard {{ color: #ffffff; }}
                 QLabel#lblSnippet {{ color: #bbb; font-style: italic; font-size: 14px; }}
-                QLabel#lblMetricas {{ color: #777; font-size: 11px; margin-top: 5px; }}
+                QLabel#lblMetricas {{ color: #b0b0b0; font-size: 11px; margin-top: 5px; }}
                 QLabel#lblTituloLectura {{ font-size: 22px; font-weight: bold; color: #ffffff; margin-bottom: 5px; }}
                 QLabel#lblRespaldos {{ color: #4caf50; font-weight: bold; font-size: 11px; border: 1px solid #4caf50; border-radius: 4px; padding: 2px 6px; }}
                 QTextEdit {{ background: #1e1e1e; color: #e0e0e0; border: 1px solid #444; border-radius: 8px; }}
@@ -237,6 +272,8 @@ class BlogNetWindow(QMainWindow):
                 QToolButton {{ padding: 4px; border-radius: 4px; }}
                 QToolButton:hover {{ background: #333; }}
                 QTableWidget {{ background: #1e1e1e; color: white; border: none; }}
+                QProgressBar {{ border: 1px solid #ffffff; border-radius: 4px; background-color: #1e1e1e; text-align: center; }}
+                QProgressBar::chunk {{ background-color: #0078d7; border-radius: 3px; }}
                 QHeaderView::section {{ background: #333; color: white; border: 1px solid #444; }}
             """)
             self.btn_tema.setText(self._t("Modo Claro"))
@@ -255,10 +292,10 @@ class BlogNetWindow(QMainWindow):
                 QScrollBar::handle:vertical {{ background: #b0b5bd; border-radius: 6px; min-height: 20px; }}
                 QFrame#articleCard {{ background-color: #ffffff; border: none; border-radius: 10px; }}
                 QFrame#articleCard:hover {{ background-color: #fdfdfd; }}
-                QLabel#lblAutorFecha {{ color: #666; font-size: 12px; }}
+                QLabel#lblAutorFecha {{ color: #444444; font-size: 12px; }}
                 QLabel#lblTituloCard {{ color: #000; }}
                 QLabel#lblSnippet {{ color: #444; font-style: italic; font-size: 14px; }}
-                QLabel#lblMetricas {{ color: #777; font-size: 11px; margin-top: 5px; }}
+                QLabel#lblMetricas {{ color: #555555; font-size: 11px; margin-top: 5px; }}
                 QLabel#lblTituloLectura {{ font-size: 22px; font-weight: bold; color: #000; margin-bottom: 5px; }}
                 QLabel#lblRespaldos {{ color: #2e7d32; font-weight: bold; font-size: 11px; border: 1px solid #2e7d32; border-radius: 4px; padding: 2px 6px; }}
                 QTextEdit {{ background: #ffffff; color: #111; border: none; border-radius: 8px; font-size: {self.tamano_fuente_lectura}px; }}
@@ -273,6 +310,44 @@ class BlogNetWindow(QMainWindow):
                 QHeaderView::section {{ background: #f0f0f0; color: black; border: 1px solid #ccc; }}
             """)
             self.btn_tema.setText(self._t("Modo Oscuro"))
+
+        # --- SOLUCIÓN DEFINITIVA PARA LOS DESPLEGABLES (ComboBox) ---
+        color_bg = "#1e1e1e" if self.is_dark_mode else "#ffffff"
+        color_fg = "#ffffff" if self.is_dark_mode else "#000000"
+        color_sel_bg = "#e0e0e0" if self.is_dark_mode else "#005a9e"
+        color_sel_fg = "#000000" if self.is_dark_mode else "#ffffff"
+        
+        # CSS más limpio: sin background-color en el item base para no tapar el hover
+        estilo_combo = f"""
+            QComboBox QAbstractItemView {{
+                background-color: {color_bg};
+                color: {color_fg};
+                border: 1px solid #555;
+                outline: none;
+            }}
+            QComboBox QAbstractItemView::item {{
+                padding: 5px;
+                min-height: 20px;
+            }}
+            QComboBox QAbstractItemView::item:hover, 
+            QComboBox QAbstractItemView::item:selected {{
+                background-color: {color_sel_bg};
+                color: {color_sel_fg};
+            }}
+        """
+        
+        # Importamos el delegado necesario
+        from PyQt6.QtWidgets import QStyledItemDelegate
+        
+        for combo in self.findChildren(QComboBox):
+            # 1. Forzamos un delegado limpio para que respete el CSS
+            combo.setItemDelegate(QStyledItemDelegate(combo))
+            
+            # 2. Aplicamos el CSS solo a la vista desplegable
+            combo.view().setStyleSheet(estilo_combo)
+            
+            # 3. Activamos el seguimiento del mouse (Vital para el hover en Linux)
+            combo.view().setMouseTracking(True)
 
     def toggle_dark_mode(self):
         self.is_dark_mode = not self.is_dark_mode
@@ -291,19 +366,26 @@ class BlogNetWindow(QMainWindow):
         layout_filtros = QHBoxLayout()
         layout_filtros.addWidget(QLabel(self._t("Categoría:")))
         self.combo_categoria = QComboBox()
-        self.combo_categoria.addItems([self._t("Todas")] + TEMATICAS)
+        self.combo_categoria.addItems([self._t("Todas")] + [self._t(t) for t in TEMATICAS])
         layout_filtros.addWidget(self.combo_categoria)
 
-        layout_filtros.addWidget(QLabel(self._t("Etiqueta:")))
+        layout_filtros.addWidget(QLabel(self._t("Buscar:")))
         self.entrada_etiqueta_ui = QLineEdit()
         self.entrada_etiqueta_ui.setFixedWidth(150)
+        self.entrada_etiqueta_ui.returnPressed.connect(self._aplicar_filtros) # <-- NUEVO: Buscar al presionar Enter
         layout_filtros.addWidget(self.entrada_etiqueta_ui)
+
+        # NUEVO: Selector de Idioma
+        layout_filtros.addWidget(QLabel(self._t("Idioma:")))
+        self.combo_idioma = QComboBox()
+        self.combo_idioma.addItems([self._t("Todos los idiomas")] + [self._t(i) for i in IDIOMAS])
+        layout_filtros.addWidget(self.combo_idioma)
 
         self.btn_buscar = QPushButton(self._t("Buscar"))
         self.btn_buscar.clicked.connect(self._aplicar_filtros)
         layout_filtros.addWidget(self.btn_buscar)
 
-        self.btn_sorprendeme = QPushButton("¡Sorpréndeme!")
+        self.btn_sorprendeme = QPushButton(self._t("¡Sorpréndeme!"))
         self.btn_sorprendeme.clicked.connect(self._sorprendeme)
         layout_filtros.addWidget(self.btn_sorprendeme)
         
@@ -311,7 +393,7 @@ class BlogNetWindow(QMainWindow):
 
         self.btn_actualizar_red = QPushButton()
         self.btn_actualizar_red.setIcon(qta.icon('fa5s.sync-alt', color='black' if not self.is_dark_mode else 'white'))
-        self.btn_actualizar_red.setToolTip("Actualizar desde la red")
+        self.btn_actualizar_red.setToolTip(self._t("Actualizar desde la red"))
         self.btn_actualizar_red.clicked.connect(self._actualizar_desde_red)
         layout_filtros.addWidget(self.btn_actualizar_red)
         layout_izq.addLayout(layout_filtros)
@@ -326,14 +408,14 @@ class BlogNetWindow(QMainWindow):
         layout_izq.addWidget(self.scroll_descubrir)
 
         layout_pag = QHBoxLayout()
-        self.btn_pag_ant = QPushButton("◀ Anterior")
+        self.btn_pag_ant = QPushButton(self._t("◀ Anterior"))
         self.btn_pag_ant.clicked.connect(self._pagina_anterior)
         layout_pag.addWidget(self.btn_pag_ant)
-        self.lbl_paginacion = QLabel("Página 1 de 1")
+        self.lbl_paginacion = QLabel(self._t("Página 1 de 1"))
         self.lbl_paginacion.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_paginacion.setStyleSheet("font-weight: bold;")
         layout_pag.addWidget(self.lbl_paginacion, stretch=1)
-        self.btn_pag_sig = QPushButton("Siguiente ▶")
+        self.btn_pag_sig = QPushButton(self._t("Siguiente ▶"))
         self.btn_pag_sig.clicked.connect(self._pagina_siguiente)
         layout_pag.addWidget(self.btn_pag_sig)
         layout_izq.addLayout(layout_pag)
@@ -345,14 +427,14 @@ class BlogNetWindow(QMainWindow):
         layout_der = QVBoxLayout(col_der)
         layout_der.setContentsMargins(10, 0, 0, 0)
 
-        layout_der.addWidget(QLabel("<b>⭐ Artículos más valorados</b>"))
+        layout_der.addWidget(QLabel(self._t("<b>⭐ Artículos más valorados</b>")))
         self.lista_top_articulos = QListWidget()
         self.lista_top_articulos.itemDoubleClicked.connect(self._abrir_desde_top)
         layout_der.addWidget(self.lista_top_articulos, stretch=1)
 
-        layout_der.addWidget(QLabel("<b>👤 Autores destacados</b>"))
+        layout_der.addWidget(QLabel(self._t("<b>👤 Autores destacados</b>")))
         self.combo_tiempo_autores = QComboBox()
-        self.combo_tiempo_autores.addItems(["Este mes", "Esta semana", "Hoy"])
+        self.combo_tiempo_autores.addItems([self._t("Este mes"), self._t("Esta semana"), self._t("Hoy")])
         self.combo_tiempo_autores.currentTextChanged.connect(self._actualizar_top_autores)
         layout_der.addWidget(self.combo_tiempo_autores)
         
@@ -363,8 +445,22 @@ class BlogNetWindow(QMainWindow):
         layout.addWidget(col_der, stretch=1)
 
     def _aplicar_filtros(self):
-        self.filtro_categoria_actual = self.combo_categoria.currentText()
-        self.filtro_idioma_actual = self.combo_idioma.currentText()
+        cat_sel = self.combo_categoria.currentText()
+        self.filtro_categoria_actual = "Todas"
+        if cat_sel != self._t("Todas") and cat_sel != "Todas":
+            for t in TEMATICAS:
+                if self._t(t.capitalize()) == cat_sel:
+                    self.filtro_categoria_actual = t
+                    break
+
+        idioma_sel = self.combo_idioma.currentText()
+        self.filtro_idioma_actual = "Todos los idiomas"
+        if idioma_sel != self._t("Todos los idiomas") and idioma_sel != "Todos los idiomas":
+            for i in IDIOMAS:
+                if self._t(i) == idioma_sel:
+                    self.filtro_idioma_actual = i
+                    break
+
         self.filtro_etiqueta_actual = self.entrada_etiqueta_ui.text().strip().lower()
         self.pagina_actual = 1
         self.actualizar_paginacion()
@@ -372,13 +468,13 @@ class BlogNetWindow(QMainWindow):
     def _sorprendeme(self):
         import random
         if not self.datos_db["articulos_descubiertos"]:
-            QMessageBox.information(self, "Sin artículos", "No hay artículos en la red.")
+            QMessageBox.information(self, self._t("Sin artículos"), self._t("No hay artículos en la red."))
             return
             
         # Artículos que no son míos
         articulos_ajenos = [a for a in self.datos_db["articulos_descubiertos"] if a.get("autor") != self.network.local_id]
         if not articulos_ajenos:
-            QMessageBox.information(self, "Sin sorpresas", "No hay artículos de otros autores.")
+            QMessageBox.information(self, self._t("Sin sorpresas"), self._t("No hay artículos de otros autores."))
             return
             
         # Contar cuántos artículos he leído/guardado por categoría
@@ -410,7 +506,7 @@ class BlogNetWindow(QMainWindow):
     def _actualizar_desde_red(self):
         if self.network:
             self.network.sincronizar_red()
-            QMessageBox.information(self, "Actualizando", "Buscando los últimos artículos en la red...\nEsto puede tardar unos segundos.")
+            QMessageBox.information(self, self._t("Actualizando"), self._t("Buscando los últimos artículos en la red...\nEsto puede tardar unos segundos."))
 
     def _construir_tab_leyendo(self):
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -442,7 +538,7 @@ class BlogNetWindow(QMainWindow):
 
         btn_guardados_layout = QHBoxLayout()
         self.btn_borrar_guardado = QPushButton(self._t("Borrar"))
-        self.btn_exportar_epub = QPushButton("Guardar EPUB")
+        self.btn_exportar_epub = QPushButton(self._t("Guardar EPUB"))
         btn_guardados_layout.addWidget(self.btn_borrar_guardado)
         btn_guardados_layout.addWidget(self.btn_exportar_epub)
         layout_izq.addLayout(btn_guardados_layout)
@@ -463,6 +559,7 @@ class BlogNetWindow(QMainWindow):
         self.lbl_titulo_lectura.setObjectName("lblTituloLectura")
         self.lbl_titulo_lectura.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_titulo_lectura.setWordWrap(True)
+        self.lbl_titulo_lectura.setMaximumHeight(150) # Permite títulos largos pero no infinitos
         layout_der.addWidget(self.lbl_titulo_lectura)
         
         self.lbl_respaldos = QLabel()
@@ -484,7 +581,7 @@ class BlogNetWindow(QMainWindow):
         self.btn_seguir = QPushButton(self._t("Seguir autor"))
         self.btn_respaldar = QPushButton(self._t("Seguir y Respaldar"))
         self.btn_ver_autor = QPushButton(self._t("Ver autor"))
-        self.btn_quitar_etiqueta = QPushButton("Quitarme la etiqueta")
+        self.btn_quitar_etiqueta = QPushButton(self._t("Quitarme la etiqueta"))
         self.btn_quitar_etiqueta.setStyleSheet("background-color: #d9534f; color: white; font-weight: bold;")
         self.btn_quitar_etiqueta.clicked.connect(self._quitar_etiqueta_actual)
         self.btn_zoom_in = QPushButton("A+")
@@ -570,15 +667,14 @@ class BlogNetWindow(QMainWindow):
         alerta_mostrada = getattr(self, 'alerta_espacio_mostrada', False)
         if porcentaje >= 90 and not alerta_mostrada:
             self.alerta_espacio_mostrada = True
-            QMessageBox.warning(self, "Almacenamiento casi lleno", 
-                f"Has usado el {porcentaje:.0f}% de tu límite de almacenamiento.\n\n"
-                "Te recomendamos borrar artículos o aumentar el límite.")
+            QMessageBox.warning(self, self._t("Almacenamiento casi lleno"), 
+                self._t("Has usado el {porcentaje}% de tu límite de almacenamiento.\n\nTe recomendamos borrar artículos o aumentar el límite.").format(porcentaje=porcentaje))
         elif porcentaje < 80:
             self.alerta_espacio_mostrada = False
 
     def _cambiar_limite(self):
         from PyQt6.QtWidgets import QInputDialog
-        nuevo, ok = QInputDialog.getInt(self, "Límite de espacio", "¿Cuántos MB deseas dedicar (mínimo 10)?", 
+        nuevo, ok = QInputDialog.getInt(self, self._t("Límite de espacio"), self._t("¿Cuántos MB deseas dedicar (mínimo 10)?"), 
                                         self.datos_db["config"].get("limite_mb", 100), 10, 10000)
         if ok:
             self.datos_db["config"]["limite_mb"] = nuevo
@@ -611,23 +707,23 @@ class BlogNetWindow(QMainWindow):
         # Formulario de metadatos
         form_layout = QGridLayout()
         
-        form_layout.addWidget(QLabel("Título:"), 0, 0)
+        form_layout.addWidget(QLabel(self._t("Título:")), 0, 0)
         self.entrada_titulo_ui = QLineEdit()
         form_layout.addWidget(self.entrada_titulo_ui, 0, 1)
 
-        form_layout.addWidget(QLabel("Etiquetas:"), 1, 0)
+        form_layout.addWidget(QLabel(self._t("Etiquetas:")), 1, 0)
         self.entrada_etiquetas_ui = QLineEdit()
         form_layout.addWidget(self.entrada_etiquetas_ui, 1, 1)
 
-        form_layout.addWidget(QLabel("Categoría:"), 2, 0)
+        form_layout.addWidget(QLabel(self._t("Categoría:")), 2, 0)
         self.combo_categoria_redactar = QComboBox()
-        self.combo_categoria_redactar.addItems(TEMATICAS)
+        self.combo_categoria_redactar.addItems([self._t(t) for t in TEMATICAS])
         form_layout.addWidget(self.combo_categoria_redactar, 2, 1)
 
         # Selector de Idioma del artículo (Automático = idioma del sistema)
-        form_layout.addWidget(QLabel("Idioma del artículo:"), 3, 0)
+        form_layout.addWidget(QLabel(self._t("Idioma del artículo:")), 3, 0)
         self.combo_idioma_publicar = QComboBox()
-        self.combo_idioma_publicar.addItems(["Automático"] + IDIOMAS)
+        self.combo_idioma_publicar.addItems([self._t("Automático")] + [self._t(i) for i in IDIOMAS])
         
         # Seleccionar el idioma del sistema por defecto
         idioma_defecto = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
@@ -657,31 +753,31 @@ class BlogNetWindow(QMainWindow):
             self.botones_toolbar.append(btn) # <-- NUEVO
             return btn
 
-        toolbar_layout.addWidget(crear_btn('fa5s.undo', "Deshacer", self.texto_redactar.undo))
-        toolbar_layout.addWidget(crear_btn('fa5s.redo', "Rehacer", self.texto_redactar.redo))
+        toolbar_layout.addWidget(crear_btn('fa5s.undo', self._t("Deshacer"), self.texto_redactar.undo))
+        toolbar_layout.addWidget(crear_btn('fa5s.redo', self._t("Rehacer"), self.texto_redactar.redo))
         toolbar_layout.addSpacing(10)
-        toolbar_layout.addWidget(crear_btn('fa5s.bold', "Negrita", self._formato_negrita))
-        toolbar_layout.addWidget(crear_btn('fa5s.italic', "Cursiva", self._formato_cursiva))
-        toolbar_layout.addWidget(crear_btn('fa5s.underline', "Subrayado", self._formato_subrayado))
+        toolbar_layout.addWidget(crear_btn('fa5s.bold', self._t("Negrita"), self._formato_negrita))
+        toolbar_layout.addWidget(crear_btn('fa5s.italic', self._t("Cursiva"), self._formato_cursiva))
+        toolbar_layout.addWidget(crear_btn('fa5s.underline', self._t("Subrayado"), self._formato_subrayado))
         toolbar_layout.addSpacing(10)
         
-        btn_h1 = QPushButton("Título")
-        btn_h1.setToolTip("Título")
+        btn_h1 = QPushButton(self._t("Título"))
+        btn_h1.setToolTip(self._t("Título"))
         btn_h1.clicked.connect(lambda: self._formato_titulo(24))
         toolbar_layout.addWidget(btn_h1)
 
-        btn_h2 = QPushButton("Subtítulo")
-        btn_h2.setToolTip("Subtítulo")
+        btn_h2 = QPushButton(self._t("Subtítulo"))
+        btn_h2.setToolTip(self._t("Subtítulo"))
         btn_h2.clicked.connect(lambda: self._formato_titulo(18))
         toolbar_layout.addWidget(btn_h2)
         
         toolbar_layout.addSpacing(10)
-        toolbar_layout.addWidget(crear_btn('fa5s.align-left', "Izquierda", lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignLeft)))
-        toolbar_layout.addWidget(crear_btn('fa5s.align-center', "Centrar", lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignCenter)))
-        toolbar_layout.addWidget(crear_btn('fa5s.align-right', "Derecha", lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignRight)))
-        toolbar_layout.addWidget(crear_btn('fa5s.align-justify', "Justificar", lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignJustify)))
+        toolbar_layout.addWidget(crear_btn('fa5s.align-left', self._t("Izquierda"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignLeft)))
+        toolbar_layout.addWidget(crear_btn('fa5s.align-center', self._t("Centrar"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignCenter)))
+        toolbar_layout.addWidget(crear_btn('fa5s.align-right', self._t("Derecha"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignRight)))
+        toolbar_layout.addWidget(crear_btn('fa5s.align-justify', self._t("Justificar"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignJustify)))
         toolbar_layout.addSpacing(10)
-        toolbar_layout.addWidget(crear_btn('fa5s.image', "Insertar Imagen", self._insertar_imagen_redactar))
+        toolbar_layout.addWidget(crear_btn('fa5s.image', self._t("Insertar Imagen"), self._insertar_imagen_redactar))
         
         toolbar_layout.addStretch()
         
@@ -691,11 +787,11 @@ class BlogNetWindow(QMainWindow):
         bottom_layout = QHBoxLayout()
         bottom_layout.addStretch()
         
-        self.btn_cargar_borrador = QPushButton("Cargar Borrador")
+        self.btn_cargar_borrador = QPushButton(self._t("Cargar Borrador"))
         self.btn_cargar_borrador.clicked.connect(self._cargar_borrador)
-        self.btn_guardar_borrador = QPushButton("Guardar Borrador")
+        self.btn_guardar_borrador = QPushButton(self._t("Guardar Borrador"))
         self.btn_guardar_borrador.clicked.connect(self._guardar_borrador)
-        self.btn_publicar = QPushButton("Publicar artículo")
+        self.btn_publicar = QPushButton(self._t("Publicar artículo"))
         self.btn_publicar.clicked.connect(self._publicar_articulo_ui)
         
         bottom_layout.addWidget(self.btn_cargar_borrador)
@@ -715,12 +811,18 @@ class BlogNetWindow(QMainWindow):
         color_icono = 'white' if self.is_dark_mode else 'black'
 
     def _actualizar_iconos_toolbar(self):
-        if not hasattr(self, 'botones_toolbar'): return
         color = 'white' if self.is_dark_mode else 'black'
-        for btn in self.botones_toolbar:
-            icono_qta = btn.property("qta_icon")
-            if icono_qta:
-                btn.setIcon(qta.icon(icono_qta, color=color))
+        
+        # Actualizar botones de la barra de redactar
+        if hasattr(self, 'botones_toolbar'):
+            for btn in self.botones_toolbar:
+                icono_qta = btn.property("qta_icon")
+                if icono_qta:
+                    btn.setIcon(qta.icon(icono_qta, color=color))
+                    
+        # NUEVO: Actualizar el botón de refrescar red
+        if hasattr(self, 'btn_actualizar_red'):
+            self.btn_actualizar_red.setIcon(qta.icon('fa5s.sync-alt', color=color))
 
     def _formato_negrita(self):
         fmt = QTextCharFormat()
@@ -763,27 +865,43 @@ class BlogNetWindow(QMainWindow):
         self.texto_redactar.mergeCurrentCharFormat(fmt)
 
     def _insertar_imagen_redactar(self):
-        ruta, _ = QFileDialog.getOpenFileName(self, "Seleccionar imagen", "", "Imágenes (*.png *.jpg *.jpeg)")
+        ruta, _ = QFileDialog.getOpenFileName(self, self._t("Seleccionar imagen"), "", self._t("Imágenes (*.png *.jpg *.jpeg)"))
         if ruta:
             img = QImage(ruta)
-            if img.width() > 600:
-                img = img.scaledToWidth(600, Qt.TransformationMode.SmoothTransformation)
             
+            # 1. Validación de seguridad: ¿La imagen se cargó bien?
+            if img.isNull():
+                QMessageBox.warning(self, self._t("Error"), "No se pudo cargar la imagen. El archivo podría estar dañado.")
+                return
+
+            # 2. Escalar limitando AMBOS ejes (máximo 800x800) manteniendo la proporción
+            max_size = 800
+            if img.width() > max_size or img.height() > max_size:
+                img = img.scaled(
+                    max_size, max_size, 
+                    Qt.AspectRatioMode.KeepAspectRatio, 
+                    Qt.TransformationMode.SmoothTransformation
+                )
+            
+            # 3. Guardar con compresión (Calidad 75)
             from PyQt6.QtCore import QBuffer, QIODevice
             buffer = QBuffer()
             buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-            img.save(buffer, "JPEG")
+            
+            # El parámetro '75' es la calidad de compresión JPEG (0-100)
+            img.save(buffer, "JPEG", 75) 
+            
             b64_data = base64.b64encode(buffer.data().data()).decode('utf-8')
             
             img_fmt = QTextImageFormat()
             img_fmt.setName(f"data:image/jpeg;base64,{b64_data}")
-            img_fmt.setWidth(500)
+            img_fmt.setWidth(500) # Ancho visual dentro del editor de texto
             self.texto_redactar.textCursor().insertImage(img_fmt)
 
     def _guardar_borrador(self):
         titulo = self.entrada_titulo_ui.text().strip()
         if not titulo:
-            QMessageBox.warning(self, "Error", "El título es obligatorio para guardar un borrador.")
+            QMessageBox.warning(self, self._t("Error"), self._t("El título es obligatorio para guardar un borrador."))
             return
         
         if "borradores" not in self.datos_db["config"]:
@@ -799,7 +917,7 @@ class BlogNetWindow(QMainWindow):
         if self.db:
             self.db.guardar_kv("borradores", self.datos_db["config"]["borradores"])
             
-        QMessageBox.information(self, "Borrador", "Borrador guardado.")
+        QMessageBox.information(self, self._t("Borrador"), self._t("Borrador guardado."))
         self.entrada_titulo_ui.clear()
         self.entrada_etiquetas_ui.clear()
         self.texto_redactar.clear()
@@ -807,11 +925,11 @@ class BlogNetWindow(QMainWindow):
     def _cargar_borrador(self):
         borradores = self.datos_db["config"].get("borradores", {})
         if not borradores:
-            QMessageBox.information(self, "Sin borradores", "No tienes borradores guardados.")
+            QMessageBox.information(self, self._t("Sin borradores"), self._t("No tienes borradores guardados."))
             return
             
         dialog = QListWidget()
-        dialog.setWindowTitle("Seleccionar borrador para cargar")
+        dialog.setWindowTitle(self._t("Seleccionar borrador para cargar"))
         dialog.setFixedSize(400, 300)
         
         for titulo in borradores.keys():
@@ -835,15 +953,39 @@ class BlogNetWindow(QMainWindow):
     def _publicar_articulo_ui(self):
         titulo = self.entrada_titulo_ui.text().strip()
         etiquetas_raw = self.entrada_etiquetas_ui.text().strip()
-        categoria = self.combo_categoria_redactar.currentText()
+        
+        # Traducir la categoría de vuelta a su valor original en minúscula
+        categoria_ui = self.combo_categoria_redactar.currentText()
+        categoria = "cultura" 
+        for t in TEMATICAS:
+            if self._t(t.capitalize()) == categoria_ui:
+                categoria = t
+                break
         
         if not titulo or not etiquetas_raw:
-            QMessageBox.warning(self, "Faltan datos", "El título y las etiquetas son obligatorios.")
+            QMessageBox.warning(self, self._t("Faltan datos"), self._t("El título y las etiquetas son obligatorios."))
             return
 
         if not self.network:
-            QMessageBox.warning(self, "Error", "La red no está conectada.")
+            QMessageBox.warning(self, self._t("Error"), self._t("La red no está conectada."))
             return
+
+        # --- NUEVO: CONTROL ANTI-SPAM (Solo para artículos nuevos, no para ediciones) ---
+        if not self.editando_id:
+            ultimo_post = self.datos_db["config"].get("ultimo_post_ts", 0)
+            ahora = time.time()
+            if ahora - ultimo_post < 300: # 300 segundos = 5 minutos
+                minutos_restantes = int((300 - (ahora - ultimo_post)) / 60) + 1
+                reply = QMessageBox.question(
+                    self, 
+                    self._t("Límite de publicación"), 
+                    self._t("Para evitar el spam, solo puedes publicar un artículo cada 5 minutos.\nDebes esperar {minutos} minuto(s) más.\n\n¿Deseas guardar este texto como borrador mientras tanto?").format(minutos=minutos_restantes),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                )
+                if reply == QMessageBox.StandardButton.Yes:
+                    self._guardar_borrador()
+                return
+        # -----------------------------------------------------------------------------
 
         lista_etiquetas = [e.strip() for e in etiquetas_raw.split(',') if e.strip()]
         html_content = self.texto_redactar.toHtml()
@@ -853,6 +995,7 @@ class BlogNetWindow(QMainWindow):
             articulo_id = self.editando_id
         else:
             articulo_id = f"{self.network.local_id[:8]}-{int(time.time())}"
+        es_edicion = bool(self.editando_id) # <-- NUEVO: Saber si estamos editando
         
         anuncio = {
             "id": articulo_id, "titulo": titulo, "etiquetas": lista_etiquetas,
@@ -861,7 +1004,7 @@ class BlogNetWindow(QMainWindow):
             "autor_descripcion": self.datos_db["config"].get("mi_descripcion", ""),
             "autor_horario": self.datos_db["config"].get("mi_horario", ""),
             "autor_utc_offset": self.datos_db["config"].get("mi_utc_offset", 0.0),
-            "idioma": self.combo_idioma_publicar.currentText() if self.combo_idioma_publicar.currentText() != "Automático" else self.idioma_actual,
+            "idioma": next((i for i in IDIOMAS if self._t(i) == self.combo_idioma_publicar.currentText()), self.idioma_actual) if self.combo_idioma_publicar.currentText() != self._t("Automático") else self.idioma_actual,
             "likes": [], "respaldos": 0,
             "host": self.network.obtener_ip_local(), "port": self.network.obtener_puerto()
         }
@@ -875,6 +1018,8 @@ class BlogNetWindow(QMainWindow):
             self.db.cursor.execute("INSERT OR REPLACE INTO articulos_propios (id, datos) VALUES (?, ?)", 
                                    (articulo_id, json.dumps(art_completo, ensure_ascii=False)))
             self.db.conn.commit()
+            if es_edicion:
+                self.db.limpiar_espacio_muerto() # <-- NUEVO: Si es edición, limpia imágenes viejas
         # --- Enviar avisos de etiquetas (coincidencia exacta, sin @) ---
         for etiqueta in lista_etiquetas:
             etiqueta_limpia = etiqueta.strip().lower()
@@ -887,16 +1032,27 @@ class BlogNetWindow(QMainWindow):
                     }
                     self.network.enviar_tag_notification(autor_id, notif)
         # -----------------------------------------
-        self.network.publicar_articulo(anuncio)
-        self.recibir_nuevo_articulo(anuncio)
+        # Actualizar el timestamp del último post para el anti-spam
+        if not es_edicion:
+            self.datos_db["config"]["ultimo_post_ts"] = time.time()
+            if self.db: self.db.guardar_kv("ultimo_post_ts", self.datos_db["config"]["ultimo_post_ts"])
+
+        # NUEVO: Si es una edición, enviamos el TEXTO COMPLETO. Si es nuevo, el anuncio ligero.
+        if es_edicion:
+            art_completo["is_update"] = True
+            self.network.publicar_articulo(art_completo) 
+            self.recibir_nuevo_articulo(art_completo)
+        else:
+            self.network.publicar_articulo(anuncio)
+            self.recibir_nuevo_articulo(art_completo)
         
         self._cargar_datos_en_ui()
 
-        QMessageBox.information(self, "Publicado", "Artículo publicado en la red.")
+        QMessageBox.information(self, self._t("Publicado"), self._t("Artículo publicado en la red."))
         self.editando_id = None
         self.coleccion_actual = None
         self.indice_coleccion = 0
-        self.btn_publicar.setText("Publicar artículo")
+        self.btn_publicar.setText(self._t("Publicar artículo"))
         self.entrada_titulo_ui.clear()
         self.entrada_etiquetas_ui.clear()
         self.texto_redactar.clear()
@@ -908,18 +1064,18 @@ class BlogNetWindow(QMainWindow):
         panel_izq = QWidget()
         layout_izq = QVBoxLayout(panel_izq)
         
-        layout_izq.addWidget(QLabel("Mi perfil"))
+        layout_izq.addWidget(QLabel(self._t("Mi perfil")))
         self.entrada_nombre_ui = QLineEdit()
-        self.entrada_nombre_ui.setPlaceholderText("Nombre:")
+        self.entrada_nombre_ui.setPlaceholderText(self._t("Nombre:"))
         layout_izq.addWidget(self.entrada_nombre_ui)
 
         self.texto_desc_perfil_ui = QTextEdit()
-        self.texto_desc_perfil_ui.setPlaceholderText("Descripción:")
+        self.texto_desc_perfil_ui.setPlaceholderText(self._t("Descripción:"))
         self.texto_desc_perfil_ui.setMaximumHeight(80)
         layout_izq.addWidget(self.texto_desc_perfil_ui)
 
         horario_layout = QHBoxLayout()
-        horario_layout.addWidget(QLabel("Horario (ej. 18:00 - 22:00):"))
+        horario_layout.addWidget(QLabel(self._t("Horario (ej. 18:00 - 22:00):")))
         self.entrada_hora_inicio = QLineEdit()
         self.entrada_hora_inicio.setFixedWidth(80)
         horario_layout.addWidget(self.entrada_hora_inicio)
@@ -927,16 +1083,28 @@ class BlogNetWindow(QMainWindow):
         self.entrada_hora_fin = QLineEdit()
         self.entrada_hora_fin.setFixedWidth(80)
         horario_layout.addWidget(self.entrada_hora_fin)
-        self.btn_guardar_perfil = QPushButton("Guardar Perfil")
+        self.btn_guardar_perfil = QPushButton(self._t("Guardar Perfil"))
         self.btn_guardar_perfil.clicked.connect(self._guardar_perfil_ui)
         horario_layout.addWidget(self.btn_guardar_perfil)
+
+        # --- NUEVO: Botones de Identidad al lado de Guardar Perfil ---
+        self.btn_exportar_id = QPushButton(self._t("Exportar Identidad"))
+        self.btn_importar_id = QPushButton(self._t("Importar Identidad"))
+        
+        self.btn_exportar_id.clicked.connect(self._exportar_identidad)
+        self.btn_importar_id.clicked.connect(self._importar_identidad)
+        
+        horario_layout.addWidget(self.btn_exportar_id)
+        horario_layout.addWidget(self.btn_importar_id)
+        # -------------------------------------------------------------
+
         horario_layout.addStretch()
         layout_izq.addLayout(horario_layout)
 
-        layout_izq.addWidget(QLabel("Mis artículos publicados"))
+        layout_izq.addWidget(QLabel(self._t("Mis artículos publicados")))
         self.tabla_mis_articulos = QTableWidget()
         self.tabla_mis_articulos.setColumnCount(4)
-        self.tabla_mis_articulos.setHorizontalHeaderLabels(["Título", "Categoría", "ID", "Acciones"])
+        self.tabla_mis_articulos.setHorizontalHeaderLabels([self._t("Título"), self._t("Categoría"), self._t("ID"), self._t("Acciones")])
         self.tabla_mis_articulos.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tabla_mis_articulos.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.tabla_mis_articulos.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -947,20 +1115,20 @@ class BlogNetWindow(QMainWindow):
         panel_der = QWidget()
         layout_der = QVBoxLayout(panel_der)
         
-        layout_der.addWidget(QLabel("Mis Colecciones"))
+        layout_der.addWidget(QLabel(self._t("Mis Colecciones")))
         self.tabla_mis_colecciones = QTableWidget()
         self.tabla_mis_colecciones.setColumnCount(2)
-        self.tabla_mis_colecciones.setHorizontalHeaderLabels(["Título de la Colección", "Artículos"])
+        self.tabla_mis_colecciones.setHorizontalHeaderLabels([self._t("Título de la Colección"), self._t("Artículos")])
         self.tabla_mis_colecciones.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tabla_mis_colecciones.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabla_mis_colecciones.itemDoubleClicked.connect(self._abrir_coleccion_desde_tabla)
         layout_der.addWidget(self.tabla_mis_colecciones)
         
         btns_col_layout = QHBoxLayout()
-        self.btn_crear_col = QPushButton("Crear Colección")
-        self.btn_borrar_col = QPushButton("Borrar Colección")
-        self.btn_editar_col = QPushButton("Editar Colección")
-        self.btn_epub_col = QPushButton("Descargar EPUB")
+        self.btn_crear_col = QPushButton(self._t("Crear Colección"))
+        self.btn_borrar_col = QPushButton(self._t("Borrar Colección"))
+        self.btn_editar_col = QPushButton(self._t("Editar Colección"))
+        self.btn_epub_col = QPushButton(self._t("Descargar EPUB"))
         
         self.btn_crear_col.clicked.connect(self._crear_coleccion_ui)
         self.btn_borrar_col.clicked.connect(self._borrar_coleccion_ui)
@@ -977,15 +1145,73 @@ class BlogNetWindow(QMainWindow):
         layout_principal.addWidget(panel_der, stretch=2)
 
     def _cambiar_idioma_ui(self):
-        nombre_idioma = self.combo_idioma_ui.currentText()
-        for codigo, nombre in MAPEO_IDIOMAS.items():
-            if nombre == nombre_idioma:
-                self.idioma_actual = codigo
-                if self.db: self.db.guardar_kv("idioma_actual", codigo)
-                self.datos_db["config"]["idioma_actual"] = codigo
-                break
+        if not hasattr(self, 'combo_idioma_ui'): return
         
-        # Refrescar los textos de las pestañas
+        nuevo_codigo = self.combo_idioma_ui.currentData()
+        if not nuevo_codigo or nuevo_codigo == self.idioma_actual: return
+        
+        codigo_anterior = self.idioma_actual
+        self.idioma_actual = nuevo_codigo # <-- Primero actualizamos el idioma
+        
+        if self.db: self.db.guardar_kv("idioma_actual", self.idioma_actual)
+        self.datos_db["config"]["idioma_actual"] = self.idioma_actual
+
+        # 1. Traducir el título de la ventana
+        self.setWindowTitle(self._t("BlogNet — Red Descentralizada"))
+
+        # 2. Traducir automáticamente botones y textos
+        dict_anterior = TRADUCCIONES.get(codigo_anterior, {})
+        dict_nuevo = TRADUCCIONES.get(self.idioma_actual, {})
+        
+        for widget in self.findChildren(QWidget):
+            if isinstance(widget, (QLabel, QPushButton)):
+                txt = widget.text()
+                for key, val in dict_anterior.items():
+                    if txt == val:
+                        widget.setText(dict_nuevo.get(key, key))
+                        break
+            elif isinstance(widget, QLineEdit):
+                txt = widget.placeholderText()
+                if txt:
+                    for key, val in dict_anterior.items():
+                        if txt == val:
+                            widget.setPlaceholderText(dict_nuevo.get(key, key))
+                            break
+
+        # 3. Actualizar los menús desplegables (ComboBoxes) con el nuevo idioma
+        self.combo_categoria.blockSignals(True)
+        self.combo_categoria.clear()
+        self.combo_categoria.addItem(self._t("Todas"))
+        for t in TEMATICAS:
+            self.combo_categoria.addItem(self._t(t))
+        self.combo_categoria.blockSignals(False)
+
+        self.combo_idioma.blockSignals(True)
+        self.combo_idioma.clear()
+        self.combo_idioma.addItem(self._t("Todos los idiomas"))
+        for i in IDIOMAS:
+            self.combo_idioma.addItem(self._t(i))
+        self.combo_idioma.blockSignals(False)
+
+        self.combo_categoria_redactar.blockSignals(True)
+        self.combo_categoria_redactar.clear()
+        for t in TEMATICAS:
+            self.combo_categoria_redactar.addItem(self._t(t))
+        self.combo_categoria_redactar.blockSignals(False)
+
+        self.combo_idioma_publicar.blockSignals(True)
+        self.combo_idioma_publicar.clear()
+        self.combo_idioma_publicar.addItem(self._t("Automático"))
+        for i in IDIOMAS:
+            self.combo_idioma_publicar.addItem(self._t(i))
+        self.combo_idioma_publicar.blockSignals(False)
+
+        self.combo_tiempo_autores.blockSignals(True)
+        self.combo_tiempo_autores.clear()
+        self.combo_tiempo_autores.addItems([self._t("Este mes"), self._t("Esta semana"), self._t("Hoy")])
+        self.combo_tiempo_autores.blockSignals(False)
+
+        # 4. Actualizar pestañas
         self.tabs.setTabText(0, self._t("Descubrir"))
         self.tabs.setTabText(1, self._t("Leyendo"))
         self.tabs.setTabText(2, self._t("Redactar"))
@@ -993,6 +1219,17 @@ class BlogNetWindow(QMainWindow):
         self.tabs.setTabText(4, self._t("Autores"))
         self.tabs.setTabText(5, self._t("Avisos"))
         self.btn_tema.setText(self._t("Modo Oscuro") if not self.is_dark_mode else self._t("Modo Claro"))
+
+        # 5. Actualizar encabezados de tablas
+        self.tabla_mis_articulos.setHorizontalHeaderLabels([self._t("Título"), self._t("Categoría"), self._t("ID"), self._t("Acciones")])
+        self.tabla_mis_colecciones.setHorizontalHeaderLabels([self._t("Título de la Colección"), self._t("Artículos")])
+
+        # 6. Refrescar listas y tarjetas
+        self._poblar_listas_laterales()
+        self._poblar_lista_autores_seguidos()
+        self._refrescar_notificaciones()
+        self.actualizar_paginacion()
+        self._cargar_datos_en_ui()
 
     def _abrir_mi_articulo_desde_tabla(self, row, column):
         articulo_id = self.tabla_mis_articulos.item(row, 2).text()
@@ -1017,22 +1254,24 @@ class BlogNetWindow(QMainWindow):
             self.texto_redactar.setPlainText(contenido.get("texto", ""))
             
         self.tabs.setCurrentWidget(self.tab_redactar)
-        self.btn_publicar.setText("Guardar cambios")
+        self.btn_publicar.setText(self._t("Guardar cambios"))
 
     def _borrar_mi_articulo(self, articulo_id):
-        reply = QMessageBox.question(self, "Borrar artículo", 
-                                     "¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red.",
+        reply = QMessageBox.question(self, self._t("Borrar artículo"), 
+                                     self._t("¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red."),
                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
             self._limpiar_articulo_borrado(articulo_id)
             if self.network:
                 self.network.enviar_lapida(articulo_id)
+            if self.db:
+                self.db.limpiar_espacio_muerto() # <-- NUEVO: Limpia la basura al borrar
             
             if self.articulo_actual and self.articulo_actual["id"] == articulo_id:
                 self.tabs.setCurrentWidget(self.tab_descubrir)
                 self.articulo_actual = None
                 
-            QMessageBox.information(self, "Borrado", "Artículo eliminado correctamente.")
+            QMessageBox.information(self, self._t("Borrado"), self._t("Artículo eliminado correctamente."))
 
     def _guardar_perfil_ui(self):
         self.datos_db["config"]["nombre_usuario"] = self.entrada_nombre_ui.text().strip()
@@ -1064,7 +1303,7 @@ class BlogNetWindow(QMainWindow):
             }
             self.network.publicar_perfil(perfil_data)
             
-        QMessageBox.information(self, "Perfil", "Perfil guardado correctamente.")
+        QMessageBox.information(self, self._t("Perfil"), self._t("Perfil guardado correctamente."))
 
     def _construir_tab_autores(self):
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -1073,7 +1312,7 @@ class BlogNetWindow(QMainWindow):
         panel_izq = QWidget()
         layout_izq = QVBoxLayout(panel_izq)
         
-        self.lbl_nombre_autor_ui = QLabel("Selecciona un autor")
+        self.lbl_nombre_autor_ui = QLabel(self._t("Selecciona un autor"))
         self.lbl_nombre_autor_ui.setStyleSheet("font-size: 24px; font-weight: bold;")
         self.lbl_nombre_autor_ui.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout_izq.addWidget(self.lbl_nombre_autor_ui)
@@ -1088,21 +1327,21 @@ class BlogNetWindow(QMainWindow):
         self.texto_desc_autor_ui.setMaximumHeight(80)
         layout_izq.addWidget(self.texto_desc_autor_ui)
 
-        layout_izq.addWidget(QLabel("Artículos publicados:"))
+        layout_izq.addWidget(QLabel(self._t("Artículos publicados:")))
         self.lista_articulos_autor_ui = QListWidget()
         self.lista_articulos_autor_ui.itemDoubleClicked.connect(self._abrir_articulo_desde_lista)
         layout_izq.addWidget(self.lista_articulos_autor_ui)
 
-        layout_izq.addWidget(QLabel("Colecciones públicas:"))
+        layout_izq.addWidget(QLabel(self._t("Colecciones públicas:")))
         self.lista_colecciones_autor_ui = QListWidget()
         self.lista_colecciones_autor_ui.itemDoubleClicked.connect(self._abrir_coleccion_desde_lista)
         layout_izq.addWidget(self.lista_colecciones_autor_ui)
 
         btns_autor_layout = QHBoxLayout()
-        self.btn_seguir_autor_ui = QPushButton("Seguir")
-        self.btn_respaldar_autor_ui = QPushButton("Seguir y Respaldar")
-        self.btn_dejar_seguir_ui = QPushButton("Dejar de seguir")
-        self.btn_dejar_respaldar_ui = QPushButton("Dejar de respaldar")
+        self.btn_seguir_autor_ui = QPushButton(self._t("Seguir"))
+        self.btn_respaldar_autor_ui = QPushButton(self._t("Seguir y Respaldar"))
+        self.btn_dejar_seguir_ui = QPushButton(self._t("Dejar de seguir"))
+        self.btn_dejar_respaldar_ui = QPushButton(self._t("Dejar de respaldar"))
         
         self.btn_seguir_autor_ui.clicked.connect(self._seguir_autor_actual)
         self.btn_respaldar_autor_ui.clicked.connect(self._seguir_y_respaldar_actual)
@@ -1119,7 +1358,7 @@ class BlogNetWindow(QMainWindow):
         panel_der = QWidget()
         layout_der = QVBoxLayout(panel_der)
         
-        layout_der.addWidget(QLabel("Autores seguidos:"))
+        layout_der.addWidget(QLabel(self._t("Autores seguidos:")))
         self.lista_autores_seguidos_ui = QListWidget()
         self.lista_autores_seguidos_ui.itemDoubleClicked.connect(self._abrir_autor_desde_lista)
         layout_der.addWidget(self.lista_autores_seguidos_ui)
@@ -1161,7 +1400,7 @@ class BlogNetWindow(QMainWindow):
         autores_con_fecha.sort(key=lambda x: x[1], reverse=True)
         
         for autor_id, _ in autores_con_fecha:
-            nombre = "Desconocido"
+            nombre = self._t("Desconocido")
             if autor_id in self.datos_db.get("perfiles_autores", {}):
                 nombre = self.datos_db["perfiles_autores"][autor_id].get("nombre", "Desconocido")
             
@@ -1178,7 +1417,7 @@ class BlogNetWindow(QMainWindow):
             self.datos_db["config"]["autores_respaldados"].remove(autor_id)
             if self.db: self.db.guardar_kv("autores_respaldados", self.datos_db["config"]["autores_respaldados"])
             self._poblar_lista_autores_seguidos()
-            QMessageBox.information(self, "Hecho", "Has dejado de respaldar a este autor.\nLos artículos guardados se mantienen.")
+            QMessageBox.information(self, self._t("Hecho"), self._t("Has dejado de respaldar a este autor.\nLos artículos guardados se mantienen."))
 
     def _ver_perfil_actual(self):
         if not self.articulo_actual: return
@@ -1189,7 +1428,7 @@ class BlogNetWindow(QMainWindow):
 
     def _abrir_perfil_autor(self, autor_id):
         self.autor_perfil_actual = autor_id
-        nombre = "Desconocido"
+        nombre = self._t("Desconocido")
         desc = ""
         horario = ""
         
@@ -1205,18 +1444,18 @@ class BlogNetWindow(QMainWindow):
                 horario = perfil.get("horario", "")
 
         if self.network and autor_id == self.network.local_id:
-            texto_estado = "● Tú (en línea ahora)"
+            texto_estado = self._t("● Tú (en línea ahora)")
         elif self.network and self.network.local_id and autor_id in self.network.node.peer_ids:
-            texto_estado = "● En línea ahora"
+            texto_estado = self._t("● En línea ahora")
         else:
-            texto_estado = "○ Desconectado"
+            texto_estado = self._t("○ Desconectado")
 
         if horario and horario.strip() != "" and horario.strip() != "-":
-            texto_estado += f"   |   ◷ Suele conectarse: {horario}"
+            texto_estado += f"   |   ◷ {self._t('Suele conectarse:')} {horario}"
 
         self.lbl_estado_autor_ui.setText(texto_estado)
         self.lbl_nombre_autor_ui.setText(nombre)
-        self.texto_desc_autor_ui.setPlainText(desc if desc else "Este autor no ha escrito una descripción.")
+        self.texto_desc_autor_ui.setPlainText(desc if desc else self._t("Este autor no ha escrito una descripción."))
 
         self.lista_articulos_autor_ui.clear()
         for art in self.datos_db["articulos_descubiertos"]:
@@ -1231,21 +1470,24 @@ class BlogNetWindow(QMainWindow):
         layout = QVBoxLayout(self.tab_avisos)
         layout.setContentsMargins(20, 20, 20, 20)
         
-        layout.addWidget(QLabel("Notificaciones y Avisos"))
+        layout.addWidget(QLabel(self._t("Notificaciones y Avisos")))
         
         self.lista_notificaciones_ui = QListWidget()
         self.lista_notificaciones_ui.itemDoubleClicked.connect(self._abrir_desde_notificacion)
         layout.addWidget(self.lista_notificaciones_ui)
 
         btn_avisos_layout = QHBoxLayout()
-        self.btn_quitar_etiqueta_ui = QPushButton("Quitarme la etiqueta")
-        self.btn_borrar_aviso_ui = QPushButton("Borrar aviso")
+        self.btn_quitar_etiqueta_ui = QPushButton(self._t("Quitarme la etiqueta"))
+        self.btn_borrar_aviso_ui = QPushButton(self._t("Borrar aviso"))
+        self.btn_limpiar_todos_avisos = QPushButton(self._t("Limpiar bandeja")) # <-- NUEVO
         
         self.btn_quitar_etiqueta_ui.clicked.connect(self._quitar_etiqueta_desde_aviso)
         self.btn_borrar_aviso_ui.clicked.connect(self._borrar_aviso)
+        self.btn_limpiar_todos_avisos.clicked.connect(self._limpiar_todos_avisos) # <-- NUEVO
         
         btn_avisos_layout.addWidget(self.btn_quitar_etiqueta_ui)
         btn_avisos_layout.addWidget(self.btn_borrar_aviso_ui)
+        btn_avisos_layout.addWidget(self.btn_limpiar_todos_avisos) # <-- NUEVO
         layout.addLayout(btn_avisos_layout)
         
         self._refrescar_notificaciones()
@@ -1257,9 +1499,9 @@ class BlogNetWindow(QMainWindow):
         
         for notif in notifs:
             if notif.get("es_seguidor"):
-                texto = notif.get("titulo", "Nuevo seguidor")
+                texto = notif.get("titulo", self._t("Nuevo seguidor"))
             else:
-                texto = f"🔔 Te etiquetaron en: {notif.get('titulo', '')} (por {notif.get('autor_nombre', '')})"
+                texto = f"🔔 {self._t('Te etiquetaron en:')} {notif.get('titulo', '')} ({self._t('por')} {notif.get('autor_nombre', '')})"
                 
             item = QListWidgetItem(texto)
             item.setData(Qt.ItemDataRole.UserRole, notif)
@@ -1278,8 +1520,8 @@ class BlogNetWindow(QMainWindow):
         else:
             # Si no lo tenemos, lo pedimos a la red
             self.tabs.setCurrentWidget(self.tab_leyendo)
-            self.lbl_titulo_lectura.setText(notif.get("titulo", "Cargando..."))
-            self.texto_lectura.setPlainText("Buscando el artículo en la red...")
+            self.lbl_titulo_lectura.setText(notif.get("titulo", self._t("Cargando...")))
+            self.texto_lectura.setPlainText(self._t("Buscando el artículo en la red..."))
             self.btn_guardar.hide()
             self.btn_editar.hide()
             self.btn_borrar.hide()
@@ -1297,11 +1539,8 @@ class BlogNetWindow(QMainWindow):
     def _revocar_etiqueta(self):
         item_sel = self.lista_notificaciones_ui.currentItem()
         if not item_sel:
-            QMessageBox.warning(self, "Sin selección", "Selecciona un aviso de etiqueta para quitarte.")
+            QMessageBox.warning(self, self._t("Sin selección"), self._t("Selecciona un aviso de etiqueta para quitarte."))
             return
-        
-        # (Lógica simplificada: en la siguiente fase extraeremos el ID del aviso)
-        QMessageBox.information(self, "En desarrollo", "La revocación de etiquetas se conectará en la siguiente actualización.")
 
     def _cargar_datos_en_ui(self):
         # --- MEZCLAR ARTÍCULOS PROPIOS Y GUARDADOS EN DESCUBRIR ---
@@ -1322,7 +1561,7 @@ class BlogNetWindow(QMainWindow):
                 for n in nombres:
                     if n not in self.network.tags_revocadas[aid]:
                         self.network.tags_revocadas[aid].append(n)
-        nombre = self.datos_db["config"].get("nombre_usuario", "Usuario Anónimo")
+        nombre = self.datos_db["config"].get("nombre_usuario", self._t("Usuario Anónimo"))
         desc = self.datos_db["config"].get("mi_descripcion", "")
         horario_completo = self.datos_db["config"].get("mi_horario", "")
         
@@ -1354,12 +1593,12 @@ class BlogNetWindow(QMainWindow):
             
             btn_edit = QToolButton()
             btn_edit.setIcon(qta.icon('fa5s.edit', color='#005a9e'))
-            btn_edit.setToolTip("Editar artículo")
+            btn_edit.setToolTip(self._t("Editar artículo"))
             btn_edit.clicked.connect(lambda checked, a_id=aid: self._editar_mi_articulo(a_id))
             
             btn_delete = QToolButton()
             btn_delete.setIcon(qta.icon('fa5s.trash-alt', color='#d9534f'))
-            btn_delete.setToolTip("Borrar artículo")
+            btn_delete.setToolTip(self._t("Borrar artículo"))
             btn_delete.clicked.connect(lambda checked, a_id=aid: self._borrar_mi_articulo(a_id))
             
             action_layout.addWidget(btn_edit)
@@ -1398,7 +1637,7 @@ class BlogNetWindow(QMainWindow):
         self.lista_autores_ui.clear()
         self.lista_autores_ui.clear()
         for autor_id in self.datos_db["config"].get("autores_seguidos", []):
-            nombre = "Desconocido"
+            nombre = self._t("Desconocido")
             if autor_id in self.datos_db["perfiles_autores"]:
                 nombre = self.datos_db["perfiles_autores"][autor_id].get("nombre", "Desconocido")
             item = QListWidgetItem(f"👤 {nombre}")
@@ -1407,7 +1646,7 @@ class BlogNetWindow(QMainWindow):
 
         self.lista_guardados_ui.clear()
         for aid, art in self.datos_db["articulos_guardados"].items():
-            titulo = art.get("titulo", "Sin título")
+            titulo = art.get("titulo", self._t("Sin título"))
             item = QListWidgetItem(f"🖫 {titulo}")
             item.setData(Qt.ItemDataRole.UserRole, art)
             self.lista_guardados_ui.addItem(item)
@@ -1425,7 +1664,7 @@ class BlogNetWindow(QMainWindow):
         
         aid = self.articulo_actual["id"]
         if aid in self.datos_db["articulos_guardados"]:
-            QMessageBox.information(self, "Ya guardado", "Este artículo ya está en tus guardados.")
+            QMessageBox.information(self, self._t("Ya guardado"), self._t("Este artículo ya está en tus guardados."))
             return
 
         art_a_guardar = self.articulo_actual.copy()
@@ -1434,7 +1673,7 @@ class BlogNetWindow(QMainWindow):
         tamano_nuevo = len(json.dumps(art_a_guardar).encode('utf-8')) / (1024 * 1024)
         limite = self.datos_db["config"].get("limite_mb", 100)
         if (self._calcular_espacio_usado() + tamano_nuevo) > limite:
-            QMessageBox.critical(self, "Sin espacio", "Has alcanzado tu límite de almacenamiento. Aumenta el límite o borra artículos.")
+            QMessageBox.critical(self, self._t("Sin espacio"), self._t("Has alcanzado tu límite de almacenamiento. Aumenta el límite o borra artículos."))
             return
 
         self.datos_db["articulos_guardados"][aid] = art_a_guardar
@@ -1479,12 +1718,12 @@ class BlogNetWindow(QMainWindow):
         self.btn_guardar.hide()
         self.actualizar_paginacion() # Refresca las tarjetas y el Top
         
-        QMessageBox.information(self, "Guardado", "Artículo añadido a tu lista de guardados.\nAhora ayudas a mantenerlo en la red.")
+        QMessageBox.information(self, self._t("Guardado"), self._t("Artículo añadido a tu lista de guardados.\nAhora ayudas a mantenerlo en la red."))
 
     def _borrar_articulo_guardado(self):
         item_sel = self.lista_guardados_ui.currentItem()
         if not item_sel:
-            QMessageBox.warning(self, "Sin selección", "Selecciona un artículo guardado para borrar.")
+            QMessageBox.warning(self, self._t("Sin selección"), self._t("Selecciona un artículo guardado para borrar."))
             return
             
         art = item_sel.data(Qt.ItemDataRole.UserRole)
@@ -1523,17 +1762,17 @@ class BlogNetWindow(QMainWindow):
 
     def _exportar_epub(self):
         if not self.datos_db["articulos_guardados"]:
-            QMessageBox.warning(self, "Sin artículos", "No tienes artículos guardados para exportar.")
+            QMessageBox.warning(self, self._t("Sin artículos"), self._t("No tienes artículos guardados para exportar."))
             return
             
-        ruta, _ = QFileDialog.getSaveFileName(self, "Guardar libro", "Mi_Blog_P2P.epub", "EPUB (*.epub)")
+        ruta, _ = QFileDialog.getSaveFileName(self, self._t("Guardar libro"), "Mi_Blog_P2P.epub", self._t("EPUB (*.epub)"))
         if not ruta: return
         
         try:
             from ebooklib import epub
             libro = epub.EpubBook()
             libro.set_identifier("blogp2p_export")
-            libro.set_title("Colección de Blog P2P")
+            libro.set_title(self._t("Colección de Blog P2P"))
             libro.set_language("es")
             libro.add_author(self.datos_db["config"].get("nombre_usuario", "Anónimo"))
 
@@ -1553,9 +1792,9 @@ class BlogNetWindow(QMainWindow):
             libro.add_item(epub.EpubNav())
             libro.spine = ['nav'] + capitulos
             epub.write_epub(ruta, libro, {})
-            QMessageBox.information(self, "Exportado", f"Libro generado con éxito en:\n{ruta}")
+            QMessageBox.information(self, self._t("Exportado"), self._t("Libro generado con éxito en:\n{ruta}").format(ruta=ruta))
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"No se pudo exportar:\n{e}")
+            QMessageBox.critical(self, self._t("Error"), self._t("No se pudo exportar:\n{e}").format(e=e))
 
     def _dar_me_gusta(self, event):
         if not self.articulo_actual or not self.network: return
@@ -1564,7 +1803,7 @@ class BlogNetWindow(QMainWindow):
         autor = self.articulo_actual.get("autor")
         
         if autor == self.network.local_id:
-            QMessageBox.information(self, "Tu artículo", "No puedes darle 'Me gusta' a tu propio artículo.")
+            QMessageBox.information(self, self._t("Tu artículo"), self._t("No puedes darle 'Me gusta' a tu propio artículo."))
             return
 
         likes_actuales = self.articulo_actual.get("likes", [])
@@ -1628,13 +1867,13 @@ class BlogNetWindow(QMainWindow):
             autor_id = self.articulo_actual.get("autor")
             
         if not autor_id or not self.network or autor_id == self.network.local_id: 
-            QMessageBox.warning(self, "Error", "No se pudo identificar al autor.")
+            QMessageBox.warning(self, self._t("Error"), self._t("No se pudo identificar al autor."))
             return
 
         # 1. Guardar el perfil del autor en la base de datos local
         if "perfiles_autores" not in self.datos_db: self.datos_db["perfiles_autores"] = {}
         if autor_id not in self.datos_db["perfiles_autores"]:
-            nombre = "Desconocido"
+            nombre = self._t("Desconocido")
             if self.articulo_actual and self.articulo_actual.get("autor") == autor_id:
                 nombre = self.articulo_actual.get("autor_nombre", "Desconocido")
             self.datos_db["perfiles_autores"][autor_id] = {"nombre": nombre}
@@ -1661,7 +1900,7 @@ class BlogNetWindow(QMainWindow):
                 self.datos_db["config"]["autores_respaldados"].append(autor_id)
                 if self.db: 
                     self.db.guardar_kv("autores_respaldados", self.datos_db["config"]["autores_respaldados"])
-                QMessageBox.information(self, "Respaldando", "Has empezado a respaldar a este autor.\nSus artículos se descargarán automáticamente.")
+                QMessageBox.information(self, self._t("Respaldando"), self._t("Has empezado a respaldar a este autor.\nSus artículos se descargarán automáticamente."))
             
             # Pedir TODOS los artículos de este autor a la red
             for art in self.datos_db["articulos_descubiertos"]:
@@ -1702,7 +1941,7 @@ class BlogNetWindow(QMainWindow):
             if self.db: self.db.guardar_kv("autores_respaldados", self.datos_db["config"]["autores_respaldados"])
 
         self._poblar_listas_laterales()
-        QMessageBox.information(self, "Hecho", "Has dejado de seguir/respaldar a este autor.")
+        QMessageBox.information(self, self._t("Hecho"), self._t("Has dejado de seguir/respaldar a este autor."))
 
     def recibir_nuevo_articulo(self, art):
         # 1. Detección local de etiquetas
@@ -1723,7 +1962,7 @@ class BlogNetWindow(QMainWindow):
                     if self.db: self.db.guardar_kv("notificaciones_etiquetas", self.datos_db["config"]["notificaciones_etiquetas"])
                 
                 self._refrescar_notificaciones()
-                self.tabs.setTabText(5, "Avisos (¡Nuevo!)")
+                self.tabs.setTabText(5, self._t("Avisos (¡Nuevo!)"))
 
         # 2. Revocación de etiqueta
         if art.get("is_tag_revoked"):
@@ -1753,21 +1992,12 @@ class BlogNetWindow(QMainWindow):
                                                (aid, json.dumps(self.datos_db["mis_articulos"][aid], ensure_ascii=False)))
                         self.db.conn.commit()
                     
-                    # RE-PUBLICAR EL ARTÍCULO CORREGIDO A LA RED
-                    art_original = self.datos_db["mis_articulos"][aid]
-                    anuncio = {
-                        "id": art_original["id"], "titulo": art_original["titulo"], "etiquetas": art_original["etiquetas"],
-                        "tematica": art_original["tematica"], "autor": self.network.local_id, 
-                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"),
-                        "autor_descripcion": self.datos_db["config"].get("mi_descripcion", ""),
-                        "autor_horario": self.datos_db["config"].get("mi_horario", ""),
-                        "autor_utc_offset": self.datos_db["config"].get("mi_utc_offset", 0.0),
-                        "idioma": art_original.get("idioma", "Español"), "is_update": True, 
-                        "likes": art_original.get("likes", []), "respaldos": 0,
-                        "host": self.network.obtener_ip_local(), "port": self.network.obtener_puerto()
-                    }
-                    self.network.publicar_articulo(anuncio)
-
+                    # RE-PUBLICAR EL ARTÍCULO CORREGIDO A LA RED (CON TEXTO COMPLETO)
+                    art_original = self.datos_db["mis_articulos"][aid].copy()
+                    art_original["is_update"] = True
+                    art_original["host"] = self.network.obtener_ip_local()
+                    art_original["port"] = self.network.obtener_puerto()
+                    self.network.publicar_articulo(art_original)
             # B) Actualizar la vista local en todos los listados (IGNORANDO MAYÚSCULAS)
             for a in self.datos_db["articulos_descubiertos"]:
                 if a["id"] == aid:
@@ -1789,8 +2019,11 @@ class BlogNetWindow(QMainWindow):
             return
 
         # 3. Avisos de seguidores
+        # 2.5 Notificaciones de etiquetas (NUEVO: Evita el KeyError)
+        if art.get("is_tag_notification"):
+            return
         if art.get("is_follow_ping"):
-            msg = f"👤 {art.get('nombre')} te ha empezado a {art.get('tipo')}"
+            msg = f"👤 {art.get('nombre')} {self._t('te ha empezado a')} {self._t(art.get('tipo', 'seguir'))}"
             notif = {"tipo": "seguidor", "titulo": msg}
             if "notificaciones_etiquetas" not in self.datos_db["config"]:
                 self.datos_db["config"]["notificaciones_etiquetas"] = []
@@ -1911,6 +2144,14 @@ class BlogNetWindow(QMainWindow):
             for save_peer in existing.get("respaldos_peers", []):
                 if save_peer not in art["respaldos_peers"]: art["respaldos_peers"].append(save_peer)
             art["respaldos"] = len(art["respaldos_peers"])
+            
+            # NUEVO: Si el artículo es una actualización y trae contenido, lo usamos.
+            # Si es un anuncio ligero (sin contenido), preservamos el que ya teníamos.
+            if art.get("is_update") and art.get("contenido"):
+                pass # Usamos el nuevo contenido
+            elif "contenido" not in art or not art["contenido"]:
+                art["contenido"] = existing.get("contenido", {})
+                
             self.datos_db["articulos_descubiertos"][existing_idx] = art
         else:
             if "likes" not in art: art["likes"] = []
@@ -1929,6 +2170,11 @@ class BlogNetWindow(QMainWindow):
                 for save_peer in local_art.get("respaldos_peers", []):
                     if save_peer not in art["respaldos_peers"]: art["respaldos_peers"].append(save_peer)
                 art["respaldos"] = len(art["respaldos_peers"])
+                
+                # NUEVO: Si el artículo entrante no tiene contenido, conservar el local
+                if "contenido" not in art or not art["contenido"]:
+                    art["contenido"] = local_art.get("contenido", {})
+                    
                 self.datos_db[lista][aid] = art
 
         if self.db:
@@ -1941,7 +2187,16 @@ class BlogNetWindow(QMainWindow):
             
         self.actualizar_paginacion()
         if self.articulo_actual and self.articulo_actual["id"] == aid:
-            self.mostrar_articulo_completo(art)
+            # NUEVO: Buscar el artículo actualizado con contenido en las listas locales
+            art_actualizado = next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == aid), None)
+            if not art_actualizado:
+                art_actualizado = self.datos_db.get("mis_articulos", {}).get(aid) or self.datos_db.get("articulos_guardados", {}).get(aid)
+            
+            if art_actualizado:
+                self.articulo_actual = art_actualizado
+                self.mostrar_articulo_completo(self.articulo_actual)
+            else:
+                self.mostrar_articulo_completo(art)
 
     def _limpiar_articulo_borrado(self, aid):
         # 1. Limpiar de la memoria
@@ -1965,7 +2220,7 @@ class BlogNetWindow(QMainWindow):
         # 4. Si estábamos leyendo el artículo borrado, limpiamos la pantalla
         if self.articulo_actual and self.articulo_actual["id"] == aid:
             self.texto_lectura.clear()
-            self.lbl_titulo_lectura.setText("Doble clic para leer")
+            self.lbl_titulo_lectura.setText(self._t("Doble clic para leer"))
             self.articulo_actual = None
 
     def actualizar_paginacion(self):
@@ -1979,10 +2234,24 @@ class BlogNetWindow(QMainWindow):
         
         if self.filtro_categoria_actual != "Todas" and self.filtro_categoria_actual != self._t("Todas"):
             art_filtrados = [a for a in art_filtrados if a.get("tematica") == self.filtro_categoria_actual]
-        if self.filtro_idioma_actual != "Todos" and self.filtro_idioma_actual != self._t("Todos"):
+        if self.filtro_idioma_actual != "Todos los idiomas" and self.filtro_idioma_actual != self._t("Todos los idiomas"):
             art_filtrados = [a for a in art_filtrados if a.get("idioma", "Español") == self.filtro_idioma_actual]
         if self.filtro_etiqueta_actual:
-            art_filtrados = [a for a in art_filtrados if any(self.filtro_etiqueta_actual in str(e).lower() for e in a.get("etiquetas", []))]
+            busqueda = self.filtro_etiqueta_actual
+            def coincide(articulo):
+                # 1. Buscar en el título
+                if busqueda in str(articulo.get("titulo", "")).lower(): return True
+                # 2. Buscar en las etiquetas
+                if any(busqueda in str(e).lower() for e in articulo.get("etiquetas", [])): return True
+                # 3. Buscar en el nombre del autor
+                if busqueda in str(articulo.get("autor_nombre", "")).lower(): return True
+                # 4. Buscar en el texto del contenido (si está disponible)
+                contenido = articulo.get("contenido", {})
+                if isinstance(contenido, dict) and busqueda in str(contenido.get("texto", "")).lower():
+                    return True
+                return False
+                
+            art_filtrados = [a for a in art_filtrados if coincide(a)]
 
         art_filtrados.sort(key=lambda x: int(x["id"].split("-")[-1]) if "-" in x["id"] else 0, reverse=True)
 
@@ -1995,7 +2264,7 @@ class BlogNetWindow(QMainWindow):
         inicio = (self.pagina_actual - 1) * self.articulos_por_pagina
         fin = inicio + self.articulos_por_pagina
 
-        self.lbl_paginacion.setText(f"Página {self.pagina_actual} de {total_pags}, mostrando {min(total, self.articulos_por_pagina)} de {total} artículos")
+        self.lbl_paginacion.setText(self._t("Página {pag} de {total_pags}, mostrando {mostrando} de {total} artículos").format(pag=self.pagina_actual, total_pags=total_pags, mostrando=min(total, self.articulos_por_pagina), total=total))
 
         for art in art_filtrados[inicio:fin]:
             # NUEVO: Buscar la imagen/texto en guardados, y si no está, en mis_articulos
@@ -2003,7 +2272,7 @@ class BlogNetWindow(QMainWindow):
             if not full_art:
                 full_art = self.datos_db.get("mis_articulos", {}).get(art["id"])
                 
-            card = ArticleCard(art, full_art)
+            card = ArticleCard(art, full_art, self.idioma_actual)
             card.clicked.connect(self.abrir_articulo)
             self.layout_tarjetas.addWidget(card)
             
@@ -2022,12 +2291,12 @@ class BlogNetWindow(QMainWindow):
 
     def abrir_articulo(self, art):
         self.autor_perfil_actual = None
-        self.coleccion_actual = None # <--- ESTO LIMPIA EL MODO COLECCIÓN
+        self.coleccion_actual = None
         aid = art["id"]
         self.articulo_actual = art
         self.tabs.setCurrentWidget(self.tab_leyendo)
-        self.lbl_titulo_lectura.setText(art.get("titulo", "Sin título"))
-        self.texto_lectura.setPlainText("Solicitando el artículo a la red...")
+        self.lbl_titulo_lectura.setText(art.get("titulo", self._t("Sin título")))
+        self.texto_lectura.setPlainText(self._t("Solicitando el artículo a la red..."))
         
         self.lbl_respaldos.hide()
         self.btn_guardar.hide()
@@ -2046,7 +2315,21 @@ class BlogNetWindow(QMainWindow):
             self.mostrar_articulo_completo(self.datos_db["articulos_guardados"][aid])
         else:
             if self.network:
+                # NUEVO: Iniciar el temporizador de 5 segundos
+                from PyQt6.QtCore import QTimer
+                self.timer_busqueda = QTimer(self)
+                self.timer_busqueda.setSingleShot(True)
+                self.timer_busqueda.timeout.connect(lambda: self._timeout_articulo(aid))
+                self.timer_busqueda.start(5000) # 5000 ms = 5 segundos
+                
                 self.network.pedir_articulo(aid, art.get("autor"))
+
+    def _timeout_articulo(self, articulo_id):
+        # Si el artículo que estamos esperando ya se cargó, no hacemos nada
+        if self.articulo_actual and self.articulo_actual["id"] == articulo_id:
+            if self.texto_lectura.toPlainText() == self._t("Solicitando el artículo a la red..."):
+                self.texto_lectura.setPlainText(self._t("No hay nodos disponibles ofreciendo este artículo en este momento.\nIntenta actualizar la red o espera a que el autor se conecte."))
+                QMessageBox.warning(self, self._t("Artículo no disponible"), self._t("No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos)."))
 
     def _texto_mouse_press(self, event):
         cursor = self.texto_lectura.cursorForPosition(event.pos())
@@ -2077,29 +2360,29 @@ class BlogNetWindow(QMainWindow):
             todos_los_articulos[aid] = art
             
         if not todos_los_articulos:
-            QMessageBox.warning(self, "Sin artículos", "No tienes artículos publicados ni guardados para crear una colección.")
+            QMessageBox.warning(self, self._t("Sin artículos"), self._t("No tienes artículos publicados ni guardados para crear una colección."))
             return
             
         dialog = QDialog(self)
-        dialog.setWindowTitle("Crear Nueva Colección")
+        dialog.setWindowTitle(self._t("Crear Nueva Colección"))
         dialog.setFixedSize(500, 550)
         layout = QVBoxLayout(dialog)
         
-        layout.addWidget(QLabel("Título:"))
+        layout.addWidget(QLabel(self._t("Título:")))
         entrada_titulo = QLineEdit()
         layout.addWidget(entrada_titulo)
         
-        layout.addWidget(QLabel("Descripción:"))
+        layout.addWidget(QLabel(self._t("Descripción:")))
         texto_desc = QTextEdit()
         texto_desc.setMaximumHeight(60)
         layout.addWidget(texto_desc)
         
-        layout.addWidget(QLabel("Selecciona los artículos (Ctrl para varios):"))
+        layout.addWidget(QLabel(self._t("Selecciona los artículos (Ctrl para varios):")))
         lista = QListWidget()
         lista.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         
         for aid, art in todos_los_articulos.items():
-            item = QListWidgetItem(f"{art.get('titulo', 'Sin título')} (de {art.get('autor_nombre', 'Desconocido')})")
+            item = QListWidgetItem(f"{art.get('titulo', self._t('Sin título'))} ({self._t('de')} {art.get('autor_nombre', self._t('Desconocido'))})")
             item.setData(Qt.ItemDataRole.UserRole, aid)
             lista.addItem(item)
             
@@ -2108,18 +2391,18 @@ class BlogNetWindow(QMainWindow):
         def guardar():
             titulo = entrada_titulo.text().strip()
             if not titulo:
-                QMessageBox.warning(dialog, "Error", "El título es obligatorio.")
+                QMessageBox.warning(dialog, self._t("Error"), self._t("El título es obligatorio."))
                 return
             seleccionados = [item.data(Qt.ItemDataRole.UserRole) for item in lista.selectedItems()]
             if not seleccionados:
-                QMessageBox.warning(dialog, "Error", "Selecciona al menos un artículo.")
+                QMessageBox.warning(dialog, self._t("Error"), self._t("Selecciona al menos un artículo."))
                 return
                 
             col_id = f"col-{self.network.local_id[:6]}-{int(time.time())}"
             col = {
                 "id": col_id, "titulo": titulo, "descripcion": texto_desc.toPlainText().strip(),
                 "articulos": seleccionados, "autor": self.network.local_id, 
-                "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"), "descargas": 0
+                "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")), "descargas": 0
             }
             self.datos_db["mis_colecciones"][col_id] = col
             
@@ -2130,9 +2413,9 @@ class BlogNetWindow(QMainWindow):
             self.network.publicar_coleccion(col)
             self._cargar_datos_en_ui()
             dialog.accept()
-            QMessageBox.information(self, "Éxito", "Colección creada y publicada.")
+            QMessageBox.information(self, self._t("Éxito"), self._t("Colección creada y publicada."))
             
-        btn_guardar = QPushButton("Guardar Colección")
+        btn_guardar = QPushButton(self._t("Guardar Colección"))
         btn_guardar.clicked.connect(guardar)
         layout.addWidget(btn_guardar)
         dialog.exec()
@@ -2140,28 +2423,28 @@ class BlogNetWindow(QMainWindow):
     def _editar_coleccion_ui(self):
         sel = self.tabla_mis_colecciones.currentRow()
         if sel < 0:
-            QMessageBox.warning(self, "Sin selección", "Selecciona una colección de la tabla.")
+            QMessageBox.warning(self, self._t("Sin selección"), self._t("Selecciona una colección de la tabla."))
             return
         col_id = self.tabla_mis_colecciones.item(sel, 0).data(Qt.ItemDataRole.UserRole)
         col = self.datos_db["mis_colecciones"].get(col_id)
         if not col: return
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("Editar Colección")
+        dialog.setWindowTitle(self._t("Editar Colección"))
         dialog.setFixedSize(500, 550)
         layout = QVBoxLayout(dialog)
 
-        layout.addWidget(QLabel("Título:"))
+        layout.addWidget(QLabel(self._t("Título:")))
         entrada_titulo = QLineEdit(col.get("titulo", ""))
         layout.addWidget(entrada_titulo)
 
-        layout.addWidget(QLabel("Descripción:"))
+        layout.addWidget(QLabel(self._t("Descripción:")))
         texto_desc = QTextEdit()
         texto_desc.setMaximumHeight(60)
         texto_desc.setText(col.get("descripcion", ""))
         layout.addWidget(texto_desc)
 
-        layout.addWidget(QLabel("Selecciona los artículos (Ctrl para varios):"))
+        layout.addWidget(QLabel(self._t("Selecciona los artículos (Ctrl para varios):")))
         lista = QListWidget()
         lista.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
 
@@ -2170,7 +2453,7 @@ class BlogNetWindow(QMainWindow):
         for aid, art in self.datos_db["articulos_guardados"].items(): todos_los_articulos[aid] = art
 
         for aid, art in todos_los_articulos.items():
-            item = QListWidgetItem(f"{art.get('titulo', 'Sin título')} (de {art.get('autor_nombre', 'Desconocido')})")
+            item = QListWidgetItem(f"{art.get('titulo', self._t('Sin título'))} ({self._t('de')} {art.get('autor_nombre', self._t('Desconocido'))})")
             item.setData(Qt.ItemDataRole.UserRole, aid)
             lista.addItem(item)
             if aid in col.get("articulos", []):
@@ -2181,11 +2464,11 @@ class BlogNetWindow(QMainWindow):
         def guardar():
             titulo = entrada_titulo.text().strip()
             if not titulo:
-                QMessageBox.warning(dialog, "Error", "El título es obligatorio.")
+                QMessageBox.warning(dialog, self._t("Error"), self._t("El título es obligatorio."))
                 return
             seleccionados = [item.data(Qt.ItemDataRole.UserRole) for item in lista.selectedItems()]
             if not seleccionados:
-                QMessageBox.warning(dialog, "Error", "Selecciona al menos un artículo.")
+                QMessageBox.warning(dialog, self._t("Error"), self._t("Selecciona al menos un artículo."))
                 return
 
             col["titulo"] = titulo
@@ -2199,9 +2482,9 @@ class BlogNetWindow(QMainWindow):
             self.network.publicar_coleccion(col)
             self._cargar_datos_en_ui()
             dialog.accept()
-            QMessageBox.information(self, "Éxito", "Colección actualizada.")
+            QMessageBox.information(self, self._t("Éxito"), self._t("Colección actualizada."))
 
-        btn_guardar = QPushButton("Guardar Cambios")
+        btn_guardar = QPushButton(self._t("Guardar Cambios"))
         btn_guardar.clicked.connect(guardar)
         layout.addWidget(btn_guardar)
         dialog.exec()
@@ -2210,7 +2493,7 @@ class BlogNetWindow(QMainWindow):
         sel = self.tabla_mis_colecciones.currentRow()
         if sel < 0: return
         col_id = self.tabla_mis_colecciones.item(sel, 0).data(Qt.ItemDataRole.UserRole)
-        reply = QMessageBox.question(self, "Borrar", "¿Seguro que quieres borrar esta colección?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        reply = QMessageBox.question(self, self._t("Borrar"), self._t("¿Seguro que quieres borrar esta colección?"), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
             if col_id in self.datos_db["mis_colecciones"]:
                 del self.datos_db["mis_colecciones"][col_id]
@@ -2230,7 +2513,7 @@ class BlogNetWindow(QMainWindow):
     def _abrir_coleccion(self, col_id):
         col = self.datos_db["mis_colecciones"].get(col_id) or self.datos_db["colecciones_descubiertas"].get(col_id)
         if not col or not col.get("articulos"):
-            QMessageBox.warning(self, "Error", "Colección vacía o no encontrada.")
+            QMessageBox.warning(self, self._t("Error"), self._t("Colección vacía o no encontrada."))
             return
         
         self.coleccion_actual = col
@@ -2251,12 +2534,12 @@ class BlogNetWindow(QMainWindow):
             self.tabs.setCurrentWidget(self.tab_leyendo)
             self.mostrar_articulo_completo(art)
         else:
-            QMessageBox.warning(self, "Falta artículo", "Este artículo no está descargado.")
+            QMessageBox.warning(self, self._t("Falta artículo"), self._t("Este artículo no está descargado."))
 
     def _descargar_epub_coleccion_ui(self):
         sel = self.tabla_mis_colecciones.currentRow()
         if sel < 0:
-            QMessageBox.warning(self, "Sin selección", "Selecciona una colección de la tabla.")
+            QMessageBox.warning(self, self._t("Sin selección"), self._t("Selecciona una colección de la tabla."))
             return
         item = self.tabla_mis_colecciones.item(sel, 0)
         if not item: return
@@ -2264,16 +2547,16 @@ class BlogNetWindow(QMainWindow):
         col = self.datos_db["mis_colecciones"].get(col_id)
         if not col: return
 
-        ruta, _ = QFileDialog.getSaveFileName(self, "Guardar libro", f"{col.get('titulo', 'Coleccion')}.epub", "EPUB (*.epub)")
+        ruta, _ = QFileDialog.getSaveFileName(self, self._t("Guardar libro"), f"{col.get('titulo', 'Coleccion')}.epub", self._t("EPUB (*.epub)"))
         if not ruta: return
 
         try:
             from ebooklib import epub
             libro = epub.EpubBook()
             libro.set_identifier(col_id)
-            libro.set_title(col.get('titulo', 'Colección'))
+            libro.set_title(col.get('titulo', self._t('Colección')))
             libro.set_language("es")
-            libro.add_author(col.get('autor_nombre', "Anónimo"))
+            libro.add_author(col.get('autor_nombre', self._t("Anónimo")))
 
             capitulos = []
             for i, aid in enumerate(col.get("articulos", [])):
@@ -2289,8 +2572,8 @@ class BlogNetWindow(QMainWindow):
                 else:
                     html_art = f"<p>{contenido.get('texto', '')}</p>"
 
-                c = epub.EpubHtml(title=art.get("titulo", "Sin título"), file_name=f'cap_{i}.xhtml', lang='es')
-                c.content = f"<h1>{art.get('titulo', '')}</h1><p><i>Por: {art.get('autor_nombre', '')}</i></p>{html_art}"
+                c = epub.EpubHtml(title=art.get("titulo", self._t("Sin título")), file_name=f'cap_{i}.xhtml', lang=self.idioma_actual)
+                c.content = f"<h1>{art.get('titulo', '')}</h1><p><i>{self._t('Por:')} {art.get('autor_nombre', '')}</i></p>{html_art}"
                 libro.add_item(c)
                 capitulos.append(c)
 
@@ -2299,13 +2582,69 @@ class BlogNetWindow(QMainWindow):
             libro.add_item(epub.EpubNav())
             libro.spine = ['nav'] + capitulos
             epub.write_epub(ruta, libro, {})
-            QMessageBox.information(self, "Éxito", "EPUB generado con éxito.")
+            QMessageBox.information(self, self._t("Éxito"), self._t("EPUB generado con éxito."))
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"No se pudo exportar:\n{e}")
+            QMessageBox.critical(self, self._t("Error"), self._t("No se pudo exportar:\n{e}").format(e=e))
+
+    def _exportar_identidad(self):
+        ruta, _ = QFileDialog.getSaveFileName(self, self._t("Guardar copia de identidad"), "mi_identidad.blognet", "BlogNet (*.blognet)")
+        if not ruta: return
+        
+        try:
+            import zipfile
+            import os
+            with zipfile.ZipFile(ruta, 'w', zipfile.ZIP_DEFLATED) as zipf:
+                if os.path.exists("./blog_state/app_data.db"):
+                    zipf.write("./blog_state/app_data.db", "app_data.db")
+                if os.path.exists("./blog_state/identidad.key"):
+                    zipf.write("./blog_state/identidad.key", "identidad.key")
+                    
+            QMessageBox.information(self, self._t("Éxito"), self._t("Identidad exportada correctamente.\nGuarda este archivo en un lugar seguro. Es la llave de tu cuenta."))
+        except Exception as e:
+            QMessageBox.critical(self, self._t("Error"), f"{self._t('No se pudo exportar')}:\n{e}")
+
+    def _importar_identidad(self):
+        ruta, _ = QFileDialog.getOpenFileName(self, self._t("Seleccionar copia de identidad"), "", "BlogNet (*.blognet)")
+        if not ruta: return
+        
+        reply = QMessageBox.warning(
+            self, self._t("Advertencia"), 
+            self._t("Esto reemplazará tu identidad actual, tus artículos y tus guardados.\n¿Estás seguro de que quieres continuar?\n\nLa aplicación se cerrará para aplicar los cambios."),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        
+        if reply == QMessageBox.StandardButton.Yes:
+            try:
+                import zipfile
+                import os
+                import sys
+                os.makedirs("./blog_state", exist_ok=True)
+                with zipfile.ZipFile(ruta, 'r') as zipf:
+                    zipf.extractall("./blog_state")
+                    
+                QMessageBox.information(self, self._t("Éxito"), self._t("Identidad importada. La aplicación se reiniciará."))
+                os.execl(sys.executable, sys.executable, *sys.argv)
+            except Exception as e:
+                QMessageBox.critical(self, self._t("Error"), f"{self._t('No se pudo importar')}:\n{e}")
 
     def mostrar_articulo_completo(self, art):
+        # Detener el temporizador porque el artículo llegó
+        if hasattr(self, 'timer_busqueda') and self.timer_busqueda.isActive():
+            self.timer_busqueda.stop()
+            
+        # NUEVO: Si el artículo no tiene contenido, buscar una copia local que sí lo tenga
+        if not art.get("contenido"):
+            art_con_contenido = next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == art["id"] and a.get("contenido")), None)
+            if not art_con_contenido:
+                art_con_contenido = self.datos_db.get("mis_articulos", {}).get(art["id"])
+            if not art_con_contenido:
+                art_con_contenido = self.datos_db.get("articulos_guardados", {}).get(art["id"])
+            
+            if art_con_contenido:
+                art = art_con_contenido
+                
         self.articulo_actual = art
-        self.lbl_titulo_lectura.setText(art.get("titulo", "Sin título"))
+        self.lbl_titulo_lectura.setText(art.get("titulo", self._t("Sin título")))
         
         aid = art["id"]
         # FILTRO DE SEGURIDAD: Limpiar etiquetas revocadas antes de mostrar
@@ -2364,7 +2703,7 @@ class BlogNetWindow(QMainWindow):
         
         respaldos = art.get("respaldos", 0)
         if respaldos > 0:
-            self.lbl_respaldos.setText(f"🖫 Respaldado por {respaldos} nodo(s) activos")
+            self.lbl_respaldos.setText(f"🖫 {self._t('Respaldado por')} {respaldos} {self._t('nodo(s) activos')}")
             self.lbl_respaldos.show()
         else:
             self.lbl_respaldos.hide()
@@ -2372,8 +2711,8 @@ class BlogNetWindow(QMainWindow):
         contenido = art.get("contenido", {})
         
         autor_id = art.get("autor", "")
-        autor_nombre = art.get("autor_nombre", "Desconocido")
-        firma_html = f'<p style="text-align:left; margin-bottom:20px; font-size: 14px; color: gray;">Por: <a href="author:{autor_id}" style="color:#005a9e; text-decoration:none; font-weight:bold;">{autor_nombre}</a></p>'
+        autor_nombre = art.get("autor_nombre", self._t("Desconocido"))
+        firma_html = f'<p style="text-align:left; margin-bottom:20px; font-size: 14px; color: gray;">{self._t("Por:")} <a href="author:{autor_id}" style="color:#005a9e; text-decoration:none; font-weight:bold;">{autor_nombre}</a></p>'
 
         self.texto_lectura.clear()
         
@@ -2389,13 +2728,13 @@ class BlogNetWindow(QMainWindow):
                 self.btn_respaldar.hide()
 
                 if self.indice_coleccion > 0:
-                    prev_link = '<p><a href="prev_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ Volver al artículo anterior</a></p>'
+                    prev_link = f'<p><a href="prev_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {self._t("Volver al artículo anterior")}</a></p>'
                     html_final = firma_html + prev_link + html_articulo
                 else:
                     html_final = firma_html + html_articulo
 
                 if self.indice_coleccion < len(self.coleccion_actual["articulos"]) - 1:
-                    next_link = '<br><p style="text-align:right;"><a href="next_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">Leer siguiente artículo de la colección ▶</a></p>'
+                    next_link = f'<br><p style="text-align:right;"><a href="next_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">{self._t("Leer siguiente artículo de la colección")} ▶</a></p>'
                     html_final += next_link
             else:
                 html_final = firma_html + html_articulo
@@ -2458,8 +2797,9 @@ class BlogNetWindow(QMainWindow):
         
         filtro = self.combo_tiempo_autores.currentText()
         ahora = time.time()
-        if filtro == "Hoy": limite = ahora - 86400
-        elif filtro == "Esta semana": limite = ahora - (86400 * 7)
+        filtro_idx = self.combo_tiempo_autores.currentIndex()
+        if filtro_idx == 2: limite = ahora - 86400
+        elif filtro_idx == 1: limite = ahora - (86400 * 7)
         else: limite = ahora - (86400 * 30)
         
         conteo = {}
@@ -2476,14 +2816,14 @@ class BlogNetWindow(QMainWindow):
             
         top = sorted(conteo.items(), key=lambda x: x[1]["cantidad"], reverse=True)[:10]
         for autor_id, datos in top:
-            item = QListWidgetItem(f"{datos['nombre']} ({datos['cantidad']} arts)")
+            item = QListWidgetItem(f"{datos['nombre']} ({datos['cantidad']} {self._t('arts')})")
             item.setData(Qt.ItemDataRole.UserRole, autor_id)
             self.lista_top_autores.addItem(item)
 
     def _quitar_etiqueta_desde_aviso(self):
         item_sel = self.lista_notificaciones_ui.currentItem()
         if not item_sel:
-            QMessageBox.warning(self, "Sin selección", "Selecciona un aviso de etiqueta para quitarte.")
+            QMessageBox.warning(self, self._t("Sin selección"), self._t("Selecciona un aviso de etiqueta para quitarte."))
             return
         
         notif = item_sel.data(Qt.ItemDataRole.UserRole)
@@ -2493,8 +2833,8 @@ class BlogNetWindow(QMainWindow):
         aid = notif["articulo_id"]
         mi_nombre = self.datos_db["config"].get("nombre_usuario", "").strip()
 
-        reply = QMessageBox.question(self, "Quitar etiqueta", 
-                                     "¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión.",
+        reply = QMessageBox.question(self, self._t("Quitar etiqueta"), 
+                                     self._t("¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión."),
                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
             # 1. Buscar el artículo y quitar la etiqueta
@@ -2540,7 +2880,7 @@ class BlogNetWindow(QMainWindow):
                 self.btn_quitar_etiqueta.hide()
                 self.mostrar_articulo_completo(self.articulo_actual)
 
-            QMessageBox.information(self, "Etiqueta retirada", "Tu nombre ya no está asociado a este artículo en la red.")
+            QMessageBox.information(self, self._t("Etiqueta retirada"), self._t("Tu nombre ya no está asociado a este artículo en la red."))
 
     def _borrar_aviso(self):
         item_sel = self.lista_notificaciones_ui.currentItem()
@@ -2556,6 +2896,21 @@ class BlogNetWindow(QMainWindow):
         
         self._refrescar_notificaciones()
 
+    def _limpiar_todos_avisos(self):
+        if not self.datos_db["config"].get("notificaciones_etiquetas"):
+            return
+            
+        reply = QMessageBox.question(
+            self, self._t("Limpiar bandeja"), 
+            self._t("¿Seguro que quieres borrar todos los avisos?"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.datos_db["config"]["notificaciones_etiquetas"] = []
+            if self.db:
+                self.db.guardar_kv("notificaciones_etiquetas", [])
+            self._refrescar_notificaciones()
+
     def _quitar_etiqueta_actual(self):
         if not self.articulo_actual or not self.network: return
         
@@ -2563,8 +2918,8 @@ class BlogNetWindow(QMainWindow):
         mi_nombre = self.datos_db["config"].get("nombre_usuario", "").strip()
         if not mi_nombre: return
         
-        reply = QMessageBox.question(self, "Quitar etiqueta", 
-                                     "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.",
+        reply = QMessageBox.question(self, self._t("Quitar etiqueta"), 
+                                     self._t("¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente."),
                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
             # 1. Guardar en la base de datos local (persistente)
@@ -2596,4 +2951,4 @@ class BlogNetWindow(QMainWindow):
             
             self._refrescar_notificaciones()
             self.btn_quitar_etiqueta.hide()
-            QMessageBox.information(self, "Derecho ejercido", "Orden enviada. Tu nombre no volverá a aparecer en este artículo.")
+            QMessageBox.information(self, self._t("Derecho ejercido"), self._t("Orden enviada. Tu nombre no volverá a aparecer en este artículo."))

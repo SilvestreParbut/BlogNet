@@ -24,10 +24,21 @@ class NetworkManager(QObject):
         self.local_id = None
         self.tags_revocadas = {}
         
-        # --- GENERACIÓN DE LLAVES CRIPTOGRÁFICAS ---
-        self.llave_privada = nacl.signing.SigningKey.generate()
+        # --- GENERACIÓN Y PERSISTENCIA DE LLAVES CRIPTOGRÁFICAS ---
+        import os
+        ruta_llave = os.path.join(data_dir, "identidad.key")
+        
+        if os.path.exists(ruta_llave):
+            with open(ruta_llave, "rb") as f:
+                self.llave_privada = nacl.signing.SigningKey(f.read())
+        else:
+            self.llave_privada = nacl.signing.SigningKey.generate()
+            os.makedirs(data_dir, exist_ok=True)
+            with open(ruta_llave, "wb") as f:
+                f.write(bytes(self.llave_privada))
+                
         self.llave_publica = self.llave_privada.verify_key.encode(encoder=nacl.encoding.HexEncoder).decode()
-        # --------------------------------------------
+        # -----------------------------------------------------------
         
         self._configurar()
 
@@ -119,7 +130,6 @@ class NetworkManager(QObject):
             catalogo_recibido = value.get("catalogo", [])
             ids_recibidos = {art["id"] for art in catalogo_recibido}
             
-            # Recibir revocaciones del otro peer
             tags_remotas = value.get("tags_revocadas", {})
             for aid, nombres in tags_remotas.items():
                 if aid not in self.tags_revocadas: self.tags_revocadas[aid] = []
@@ -129,6 +139,16 @@ class NetworkManager(QObject):
                         self.nuevo_articulo_recibido.emit({"is_tag_revoked": True, "data": {"id": aid, "nombre_a_quitar": n}})
             
             for art in catalogo_recibido:
+                # --- NUEVO: Verificar firma de cada artículo del catálogo ---
+                if "llave" in art and "firma" in art:
+                    try:
+                        datos_a_firmar = {k: v for k, v in art.items() if k not in ["likes", "respaldos", "respaldos_peers", "firma", "llave"]}
+                        vk = nacl.signing.VerifyKey(art["llave"], encoder=nacl.encoding.HexEncoder)
+                        vk.verify(json.dumps(datos_a_firmar, sort_keys=True).encode('utf-8'), bytes.fromhex(art["firma"]))
+                    except Exception as e:
+                        print(f"⚠️ Firma inválida en catálogo de {peer_id[:8]}. Artículo rechazado.")
+                        continue # Saltamos este artículo falso
+                
                 self.nuevo_articulo_recibido.emit(art)
                 if self.datos_db and art.get("autor") in self.datos_db["config"].get("autores_respaldados", []):
                     ya_guardado = art["id"] in self.datos_db.get("articulos_guardados", {})
@@ -144,7 +164,6 @@ class NetworkManager(QObject):
         try:
             anuncio = json.loads(data.decode())
             if topic == "blog:system:profiles":
-                # Actualizar perfil en memoria local
                 if self.datos_db is not None:
                     self.datos_db["perfiles_autores"][anuncio["autor"]] = {
                         "nombre": anuncio.get("nombre", ""),
@@ -158,6 +177,15 @@ class NetworkManager(QObject):
             if anuncio.get("is_delete"):
                 self.articulo_borrado.emit(anuncio["id"])
             else:
+                # --- NUEVO: Verificar firma si el artículo la tiene ---
+                if "llave" in anuncio and "firma" in anuncio:
+                    try:
+                        datos_a_firmar = {k: v for k, v in anuncio.items() if k not in ["likes", "respaldos", "respaldos_peers", "firma", "llave"]}
+                        vk = nacl.signing.VerifyKey(anuncio["llave"], encoder=nacl.encoding.HexEncoder)
+                        vk.verify(json.dumps(datos_a_firmar, sort_keys=True).encode('utf-8'), bytes.fromhex(anuncio["firma"]))
+                    except Exception as e:
+                        print(f"⚠️ Firma inválida en anuncio de {peer_id[:8]}. Artículo rechazado.")
+                        return # Si la firma es falsa, ignoramos el artículo por completo
                 self.nuevo_articulo_recibido.emit(anuncio)
         except Exception:
             pass
@@ -168,6 +196,12 @@ class NetworkManager(QObject):
                 import datetime
                 mes_actual = datetime.datetime.now().strftime("%Y-%m")
                 tematica = anuncio_ligero.get("tematica", "cultura")
+                
+                # --- NUEVO: Firmar los datos inmutables ---
+                datos_a_firmar = {k: v for k, v in anuncio_ligero.items() if k not in ["likes", "respaldos", "respaldos_peers", "firma", "llave"]}
+                anuncio_ligero["llave"] = self.llave_publica
+                anuncio_ligero["firma"] = self._firmar_mensaje(datos_a_firmar)
+                # -------------------------------------------
                 
                 self.node.publish(f"blog:tematica:{tematica}:{mes_actual}", json.dumps(anuncio_ligero).encode())
                 for etiqueta in anuncio_ligero.get("etiquetas", []):
@@ -191,11 +225,16 @@ class NetworkManager(QObject):
                 art = self.datos_db["articulos_guardados"][articulo_id]
                 
         if art:
-            # FILTRO IN-APELABLE: si este artículo tiene etiquetas revocadas, las quitamos antes de enviarlo
             art_a_enviar = art.copy()
             if art["id"] in self.tags_revocadas:
                 nombres_revocados = self.tags_revocadas[art["id"]]
                 art_a_enviar["etiquetas"] = [e for e in art_a_enviar.get("etiquetas", []) if e not in nombres_revocados]
+            
+            # --- NUEVO: Firmar el contenido antes de enviarlo ---
+            datos_a_firmar = {k: v for k, v in art_a_enviar.items() if k not in ["likes", "respaldos", "respaldos_peers", "firma", "llave"]}
+            art_a_enviar["llave"] = self.llave_publica
+            art_a_enviar["firma"] = self._firmar_mensaje(datos_a_firmar)
+            # --------------------------------------------------
             
             try:
                 self.node.send_json(peer_id, "article_content", art_a_enviar)
@@ -205,19 +244,25 @@ class NetworkManager(QObject):
     def pedir_articulo(self, articulo_id, autor_id):
         def _pedir():
             try:
+                # 1. Intentar directo con el autor
                 if autor_id:
                     self.node.send_json(autor_id, "get_article", {"id": articulo_id, "target": autor_id})
-                else:
-                    self.node.broadcast_json("get_article", {"id": articulo_id})
+                # 2. Al mismo tiempo, gritar a TODA la red (por si el autor está offline pero hay respaldos)
+                self.node.broadcast_json("get_article", {"id": articulo_id})
             except Exception as e:
-                print(f"Error pidiendo artículo: {e}. Reintentando con broadcast...")
-                try:
-                    self.node.broadcast_json("get_article", {"id": articulo_id})
-                except Exception as e2:
-                    print(f"Error en broadcast: {e2}")
+                print(f"Error pidiendo artículo: {e}")
         threading.Thread(target=_pedir, daemon=True).start()
 
     def _al_recibir_contenido(self, peer_id, value):
+        # --- NUEVO: Verificar firma del contenido completo ---
+        if "llave" in value and "firma" in value:
+            try:
+                datos_a_firmar = {k: v for k, v in value.items() if k not in ["likes", "respaldos", "respaldos_peers", "firma", "llave"]}
+                vk = nacl.signing.VerifyKey(value["llave"], encoder=nacl.encoding.HexEncoder)
+                vk.verify(json.dumps(datos_a_firmar, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
+            except Exception as e:
+                print(f"⚠️ Firma inválida en contenido de {peer_id[:8]}. Artículo rechazado.")
+                return
         self.articulo_completo_recibido.emit(value)
 
     def enviar_like(self, articulo_id, autor_id):
