@@ -73,7 +73,7 @@ class ArticleCard(QFrame):
         texto_meta = f"Categoría: {art.get('tematica', 'N/A').capitalize()}"
         if etiquetas:
             texto_meta += f"   |   Etiquetas: {etiquetas}"
-        texto_meta += f"   |   ★ {likes}   ⚡ {respaldos} respaldos"
+        texto_meta += f"   |   ★ {likes}   📌 {respaldos} respaldos"
         
         lbl_metricas = QLabel(texto_meta)
         lbl_metricas.setObjectName("lblMetricas")
@@ -1165,7 +1165,7 @@ class BlogNetWindow(QMainWindow):
             if autor_id in self.datos_db.get("perfiles_autores", {}):
                 nombre = self.datos_db["perfiles_autores"][autor_id].get("nombre", "Desconocido")
             
-            prefix = "⚡ " if autor_id in respaldados else "👤 "
+            prefix = "📌 " if autor_id in respaldados else "👤 "
             item = QListWidgetItem(f"{prefix} {nombre}")
             item.setData(Qt.ItemDataRole.UserRole, autor_id)
             self.lista_autores_seguidos_ui.addItem(item)
@@ -1408,7 +1408,7 @@ class BlogNetWindow(QMainWindow):
         self.lista_guardados_ui.clear()
         for aid, art in self.datos_db["articulos_guardados"].items():
             titulo = art.get("titulo", "Sin título")
-            item = QListWidgetItem(f"⚡ {titulo}")
+            item = QListWidgetItem(f"📌 {titulo}")
             item.setData(Qt.ItemDataRole.UserRole, art)
             self.lista_guardados_ui.addItem(item)
 
@@ -2364,7 +2364,7 @@ class BlogNetWindow(QMainWindow):
         
         respaldos = art.get("respaldos", 0)
         if respaldos > 0:
-            self.lbl_respaldos.setText(f"⚡ Respaldado por {respaldos} nodo(s) activos")
+            self.lbl_respaldos.setText(f"📌 Respaldado por {respaldos} nodo(s) activos")
             self.lbl_respaldos.show()
         else:
             self.lbl_respaldos.hide()
@@ -2448,7 +2448,7 @@ class BlogNetWindow(QMainWindow):
         top = sorted(unicos.values(), key=puntaje, reverse=True)[:10]
         
         for art in top:
-            item = QListWidgetItem(f"★ {len(art.get('likes', []))} | ⚡ {art.get('respaldos', 0)} - {art.get('titulo', '')}")
+            item = QListWidgetItem(f"★ {len(art.get('likes', []))} | 📌 {art.get('respaldos', 0)} - {art.get('titulo', '')}")
             item.setData(Qt.ItemDataRole.UserRole, art)
             self.lista_top_articulos.addItem(item)
 
