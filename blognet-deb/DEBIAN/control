@@ -1,0 +1,10 @@
+Package: blognet
+Version: 1.0.0
+Section: net
+Priority: optional
+Architecture: all
+Depends: python3, python3-pyqt6, python3-venv, python3-pip
+Maintainer: https://github.com/SilvestreParbut/BlogNetSilvestre Parbut
+Description: BlogNet - Decentralized blog network
+ A peer-to-peer blogging platform with no central servers. 
+ A modern graphical interface built with PyQt6.

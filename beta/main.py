@@ -20,7 +20,7 @@ if __name__ == "__main__":
     app.setStyle("Fusion")
     
     # NUEVO: Asignar el ícono a la ventana
-    icono_path = resource_path("icon.png")
+    icono_path = resource_path("blognet.png")
     if os.path.exists(icono_path):
         app.setWindowIcon(QIcon(icono_path))
     
