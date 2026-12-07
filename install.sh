@@ -8,7 +8,6 @@ read -p "Opción [1 o 2]: " opcion < /dev/tty
 if [ "$opcion" == "2" ]; then
     CARPETA="beta"
     COMANDO="python main.py"
-    # Dependencias limpias para Beta (sin pytorrentdht)
     DEPS="librats Pillow ebooklib pynacl qtawesome"
 else
     CARPETA="alpha"
@@ -32,18 +31,16 @@ fi
 
 cd $CARPETA
 
-# Borramos el entorno virtual viejo (el que falló) para empezar limpio
+# Borramos el entorno virtual viejo para empezar limpio
 rm -rf .venv
 
-# Creamos el entorno virtual usando los paquetes del sistema (para que encuentre el PyQt6 de Linux Mint)
+# Creamos el entorno virtual usando los paquetes del sistema
 python3 -m venv .venv --system-site-packages
 source .venv/bin/activate
 pip install --upgrade pip
-
-# Instalamos las dependencias
 pip install $DEPS
 
-# Crear lanzador
+# Crear lanzador en la terminal
 sudo tee /usr/local/bin/blognet > /dev/null << EOF
 #!/bin/bash
 cd /opt/blognet/$CARPETA
@@ -52,4 +49,28 @@ $COMANDO "\$@"
 EOF
 sudo chmod +x /usr/local/bin/blognet
 
-echo "¡Listo! Ejecuta 'blognet' desde la terminal."
+# --- NUEVO: Instalar ícono y acceso directo en el menú ---
+echo "Creando acceso directo en el menú de aplicaciones..."
+
+# 1. Copiar el ícono a la carpeta de íconos del usuario
+mkdir -p ~/.local/share/icons/hicolor/256x256/apps/
+cp /opt/blognet/$CARPETA/blognet.png ~/.local/share/icons/hicolor/256x256/apps/blognet.png
+
+# 2. Crear el archivo .desktop para el menú
+mkdir -p ~/.local/share/applications/
+cat > ~/.local/share/applications/blognet.desktop << EOF
+[Desktop Entry]
+Type=Application
+Name=BlogNet
+Comment=Red descentralizada de blogs P2P
+Exec=/usr/local/bin/blognet
+Icon=blognet
+Terminal=false
+Categories=Network;P2P;
+EOF
+
+# 3. Actualizar la base de datos de aplicaciones para que aparezca de inmediato
+update-desktop-database ~/.local/share/applications/
+# -----------------------------------------------------------
+
+echo "¡Listo! BlogNet está instalado. Búscalo en tu menú de aplicaciones o ejecuta 'blognet' desde la terminal."
