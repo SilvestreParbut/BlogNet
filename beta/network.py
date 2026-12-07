@@ -142,12 +142,16 @@ class NetworkManager(QObject):
                 # --- NUEVO: Verificar firma de cada artículo del catálogo ---
                 if "llave" in art and "firma" in art:
                     try:
-                        datos_a_firmar = {k: v for k, v in art.items() if k not in ["likes", "respaldos", "respaldos_peers", "firma", "llave"]}
+                        datos_firma = {
+                            "id": art["id"], "titulo": art["titulo"], "autor": art["autor"],
+                            "etiquetas": art.get("etiquetas", []), "tematica": art.get("tematica", ""),
+                            "idioma": art.get("idioma", ""), "contenido_html": art.get("contenido", {}).get("html", "")
+                        }
                         vk = nacl.signing.VerifyKey(art["llave"], encoder=nacl.encoding.HexEncoder)
-                        vk.verify(json.dumps(datos_a_firmar, sort_keys=True).encode('utf-8'), bytes.fromhex(art["firma"]))
+                        vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(art["firma"]))
                     except Exception as e:
                         print(f"⚠️ Firma inválida en catálogo de {peer_id[:8]}. Artículo rechazado.")
-                        continue # Saltamos este artículo falso
+                        continue
                 
                 self.nuevo_articulo_recibido.emit(art)
                 if self.datos_db and art.get("autor") in self.datos_db["config"].get("autores_respaldados", []):
@@ -180,12 +184,16 @@ class NetworkManager(QObject):
                 # --- NUEVO: Verificar firma si el artículo la tiene ---
                 if "llave" in anuncio and "firma" in anuncio:
                     try:
-                        datos_a_firmar = {k: v for k, v in anuncio.items() if k not in ["likes", "respaldos", "respaldos_peers", "firma", "llave"]}
+                        datos_firma = {
+                            "id": anuncio["id"], "titulo": anuncio["titulo"], "autor": anuncio["autor"],
+                            "etiquetas": anuncio.get("etiquetas", []), "tematica": anuncio.get("tematica", ""),
+                            "idioma": anuncio.get("idioma", ""), "contenido_html": anuncio.get("contenido", {}).get("html", "")
+                        }
                         vk = nacl.signing.VerifyKey(anuncio["llave"], encoder=nacl.encoding.HexEncoder)
-                        vk.verify(json.dumps(datos_a_firmar, sort_keys=True).encode('utf-8'), bytes.fromhex(anuncio["firma"]))
+                        vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(anuncio["firma"]))
                     except Exception as e:
                         print(f"⚠️ Firma inválida en anuncio de {peer_id[:8]}. Artículo rechazado.")
-                        return # Si la firma es falsa, ignoramos el artículo por completo
+                        return
                 self.nuevo_articulo_recibido.emit(anuncio)
         except Exception:
             pass
@@ -197,11 +205,14 @@ class NetworkManager(QObject):
                 mes_actual = datetime.datetime.now().strftime("%Y-%m")
                 tematica = anuncio_ligero.get("tematica", "cultura")
                 
-                # --- NUEVO: Firmar los datos inmutables ---
-                datos_a_firmar = {k: v for k, v in anuncio_ligero.items() if k not in ["likes", "respaldos", "respaldos_peers", "firma", "llave"]}
+                # Firmar solo los datos inmutables
+                datos_firma = {
+                    "id": anuncio_ligero["id"], "titulo": anuncio_ligero["titulo"], "autor": anuncio_ligero["autor"],
+                    "etiquetas": anuncio_ligero.get("etiquetas", []), "tematica": anuncio_ligero.get("tematica", ""),
+                    "idioma": anuncio_ligero.get("idioma", ""), "contenido_html": anuncio_ligero.get("contenido", {}).get("html", "")
+                }
                 anuncio_ligero["llave"] = self.llave_publica
-                anuncio_ligero["firma"] = self._firmar_mensaje(datos_a_firmar)
-                # -------------------------------------------
+                anuncio_ligero["firma"] = self._firmar_mensaje(datos_firma)
                 
                 self.node.publish(f"blog:tematica:{tematica}:{mes_actual}", json.dumps(anuncio_ligero).encode())
                 for etiqueta in anuncio_ligero.get("etiquetas", []):
@@ -230,11 +241,14 @@ class NetworkManager(QObject):
                 nombres_revocados = self.tags_revocadas[art["id"]]
                 art_a_enviar["etiquetas"] = [e for e in art_a_enviar.get("etiquetas", []) if e not in nombres_revocados]
             
-            # --- NUEVO: Firmar el contenido antes de enviarlo ---
-            datos_a_firmar = {k: v for k, v in art_a_enviar.items() if k not in ["likes", "respaldos", "respaldos_peers", "firma", "llave"]}
+            # Firmar solo los datos inmutables
+            datos_firma = {
+                "id": art_a_enviar["id"], "titulo": art_a_enviar["titulo"], "autor": art_a_enviar["autor"],
+                "etiquetas": art_a_enviar.get("etiquetas", []), "tematica": art_a_enviar.get("tematica", ""),
+                "idioma": art_a_enviar.get("idioma", ""), "contenido_html": art_a_enviar.get("contenido", {}).get("html", "")
+            }
             art_a_enviar["llave"] = self.llave_publica
-            art_a_enviar["firma"] = self._firmar_mensaje(datos_a_firmar)
-            # --------------------------------------------------
+            art_a_enviar["firma"] = self._firmar_mensaje(datos_firma)
             
             try:
                 self.node.send_json(peer_id, "article_content", art_a_enviar)
@@ -257,9 +271,13 @@ class NetworkManager(QObject):
         # --- NUEVO: Verificar firma del contenido completo ---
         if "llave" in value and "firma" in value:
             try:
-                datos_a_firmar = {k: v for k, v in value.items() if k not in ["likes", "respaldos", "respaldos_peers", "firma", "llave"]}
+                datos_firma = {
+                    "id": value["id"], "titulo": value["titulo"], "autor": value["autor"],
+                    "etiquetas": value.get("etiquetas", []), "tematica": value.get("tematica", ""),
+                    "idioma": value.get("idioma", ""), "contenido_html": value.get("contenido", {}).get("html", "")
+                }
                 vk = nacl.signing.VerifyKey(value["llave"], encoder=nacl.encoding.HexEncoder)
-                vk.verify(json.dumps(datos_a_firmar, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
+                vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
             except Exception as e:
                 print(f"⚠️ Firma inválida en contenido de {peer_id[:8]}. Artículo rechazado.")
                 return

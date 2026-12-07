@@ -997,6 +997,17 @@ class BlogNetWindow(QMainWindow):
             articulo_id = f"{self.network.local_id[:8]}-{int(time.time())}"
         es_edicion = bool(self.editando_id) # <-- NUEVO: Saber si estamos editando
         
+        idioma_publicar = next((i for i in IDIOMAS if self._t(i) == self.combo_idioma_publicar.currentText()), self.idioma_actual) if self.combo_idioma_publicar.currentText() != self._t("Automático") else self.idioma_actual
+        
+        # Datos inmutables que se firmarán
+        datos_firma = {
+            "id": articulo_id, "titulo": titulo, "autor": self.network.local_id,
+            "etiquetas": lista_etiquetas, "tematica": categoria, "idioma": idioma_publicar,
+            "contenido_html": html_content
+        }
+        firma = self.network._firmar_mensaje(datos_firma)
+        llave = self.network.llave_publica
+
         anuncio = {
             "id": articulo_id, "titulo": titulo, "etiquetas": lista_etiquetas,
             "tematica": categoria, "autor": self.network.local_id,
@@ -1004,9 +1015,10 @@ class BlogNetWindow(QMainWindow):
             "autor_descripcion": self.datos_db["config"].get("mi_descripcion", ""),
             "autor_horario": self.datos_db["config"].get("mi_horario", ""),
             "autor_utc_offset": self.datos_db["config"].get("mi_utc_offset", 0.0),
-            "idioma": next((i for i in IDIOMAS if self._t(i) == self.combo_idioma_publicar.currentText()), self.idioma_actual) if self.combo_idioma_publicar.currentText() != self._t("Automático") else self.idioma_actual,
+            "idioma": idioma_publicar,
             "likes": [], "respaldos": 0,
-            "host": self.network.obtener_ip_local(), "port": self.network.obtener_puerto()
+            "host": self.network.obtener_ip_local(), "port": self.network.obtener_puerto(),
+            "llave": llave, "firma": firma
         }
         
         art_completo = anuncio.copy()
@@ -1997,6 +2009,16 @@ class BlogNetWindow(QMainWindow):
                     art_original["is_update"] = True
                     art_original["host"] = self.network.obtener_ip_local()
                     art_original["port"] = self.network.obtener_puerto()
+                    
+                    # Firmar solo los datos inmutables
+                    datos_firma = {
+                        "id": art_original["id"], "titulo": art_original["titulo"], "autor": art_original["autor"],
+                        "etiquetas": art_original.get("etiquetas", []), "tematica": art_original.get("tematica", ""),
+                        "idioma": art_original.get("idioma", ""), "contenido_html": art_original.get("contenido", {}).get("html", "")
+                    }
+                    art_original["llave"] = self.network.llave_publica
+                    art_original["firma"] = self.network._firmar_mensaje(datos_firma)
+                    
                     self.network.publicar_articulo(art_original)
             # B) Actualizar la vista local en todos los listados (IGNORANDO MAYÚSCULAS)
             for a in self.datos_db["articulos_descubiertos"]:
