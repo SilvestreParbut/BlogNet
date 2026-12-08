@@ -1951,7 +1951,7 @@ class BlogNetWindow(QMainWindow):
 
         # 4. Avisar a la red (follow_ping)
         tipo = "respaldar" if respaldar else "seguir"
-        self.network.enviar_follow_ping(autor_id, {
+        self.network.publicar_follow_ping(autor_id, {
             "nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"),
             "descripcion": self.datos_db["config"].get("mi_descripcion", ""),
             "tipo": tipo
@@ -2236,8 +2236,15 @@ class BlogNetWindow(QMainWindow):
             if aid in self.datos_db.get("articulos_guardados", {}):
                 self.db.guardar_articulo_guardado(self.datos_db["articulos_guardados"][aid])
             self.db.conn.commit()
+        # AUTO-RESPALDO: Si sigo y respaldo a este autor, descargar el artículo automáticamente
+        if "autor" in art and art.get("autor") and not art.get("contenido"):
+            autor_id = art["autor"]
+            if autor_id in self.datos_db["config"].get("autores_respaldados", []):
+                if aid not in self.datos_db.get("articulos_guardados", {}) or not self.datos_db["articulos_guardados"][aid].get("contenido"):
+                    self.network.pedir_articulo(aid, autor_id, es_respaldo=True)
             
         self.actualizar_paginacion()
+        self._poblar_listas_laterales()
         if self.articulo_actual and self.articulo_actual["id"] == aid:
             # NUEVO: Buscar el artículo actualizado con contenido en las listas locales
             art_actualizado = next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == aid), None)
