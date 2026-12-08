@@ -281,14 +281,18 @@ class NetworkManager(QObject):
 
     def pedir_articulo(self, articulo_id, autor_id, es_respaldo=False):
         def _pedir():
-            try:
-                # Enviar al autor directamente
-                if autor_id:
+            # 1. Intentar enviar al autor directamente (puede fallar si está desconectado)
+            if autor_id:
+                try:
                     self.node.send_json(autor_id, "get_article", {"id": articulo_id, "target": autor_id, "es_respaldo": es_respaldo})
-                # Broadcast a toda la red para que los respaldos también respondan
+                except Exception as e:
+                    print(f"⚠️ Autor no disponible ({autor_id[:8]}). Se buscará en respaldos. Detalle: {e}")
+            
+            # 2. Broadcast a toda la red (siempre se ejecuta, incluso si el autor falló)
+            try:
                 self.node.broadcast_json("get_article", {"id": articulo_id, "es_respaldo": es_respaldo})
             except Exception as e:
-                print(f"Error pidiendo artículo: {e}")
+                print(f"Error en broadcast: {e}")
         threading.Thread(target=_pedir, daemon=True).start()
 
     def _al_recibir_contenido(self, peer_id, value):
