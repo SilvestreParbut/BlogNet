@@ -2705,6 +2705,19 @@ class BlogNetWindow(QMainWindow):
             self.tabs.setCurrentWidget(self.tab_autores)
             self._abrir_perfil_autor(autor_id)
             return
+
+        if href and href.startswith("reply_to:"):
+            id_original = href.replace("reply_to:", "")
+            # Buscar el artículo original localmente
+            art_orig = self.datos_db.get("mis_articulos", {}).get(id_original) or self.datos_db.get("articulos_guardados", {}).get(id_original) or next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == id_original), None)
+            if art_orig:
+                self.abrir_articulo(art_orig)
+            else:
+                # Si no lo tenemos, pedirlo a la red
+                self.titulo_lectura.setText("Cargando artículo original...")
+                if self.network:
+                    self.network.pedir_articulo(id_original, None)
+            return
             
         if href == "next_art":
             self.indice_coleccion += 1
@@ -3146,6 +3159,14 @@ class BlogNetWindow(QMainWindow):
         autor_id = art.get("autor", "")
         autor_nombre = art.get("autor_nombre", self._t("Desconocido"))
         firma_html = f'<p style="text-align:left; margin-bottom:20px; font-size: 14px; color: gray;">{self._t("Por:")} <a href="author:{autor_id}" style="color:#005a9e; text-decoration:none; font-weight:bold;">{autor_nombre}</a></p>'
+        
+        # NUEVO: Añadir enlace si es una respuesta
+        respuesta_html = ""
+        if art.get("respuesta_a"):
+            id_original = art.get("respuesta_a")
+            titulo_original = art.get("respuesta_a_titulo", "otro artículo")
+            autor_original = art.get("respuesta_a_autor_nombre", "Desconocido")
+            respuesta_html = f'<p style="text-align:left; font-size: 12px; color: #888; margin-bottom: 20px;">Este artículo es una respuesta a <a href="reply_to:{id_original}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{titulo_original}</a> de {autor_original}</p>'
 
         self.texto_lectura.clear()
         
@@ -3164,13 +3185,13 @@ class BlogNetWindow(QMainWindow):
                     prev_link = f'<p><a href="prev_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {self._t("Volver al artículo anterior")}</a></p>'
                     html_final = firma_html + prev_link + html_articulo
                 else:
-                    html_final = firma_html + html_articulo
+                    html_final = firma_html + respuesta_html + html_articulo
 
                 if self.indice_coleccion < len(self.coleccion_actual["articulos"]) - 1:
                     next_link = f'<br><p style="text-align:right;"><a href="next_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">{self._t("Leer siguiente artículo de la colección")} ▶</a></p>'
                     html_final += next_link
             else:
-                html_final = firma_html + html_articulo
+                html_final = firma_html + respuesta_html + html_articulo
                 
             self.texto_lectura.setHtml(html_final)
             
