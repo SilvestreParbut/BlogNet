@@ -17,7 +17,7 @@ import qtawesome as qta
 class ArticleCard(QFrame):
     clicked = pyqtSignal(dict)
 
-    def __init__(self, art, full_art=None, idioma="es"):
+    def __init__(self, art, full_art=None, idioma="es", respuestas_count=0):
         self._t = lambda texto: TRADUCCIONES.get(idioma, {}).get(texto, texto)
         super().__init__()
         self.art = art
@@ -40,7 +40,6 @@ class ArticleCard(QFrame):
             tm = time.localtime(ts)
             dia = tm.tm_mday
             mes_idx = tm.tm_mon - 1
-            # Usamos el mes en inglés como llave base
             meses_base = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
             mes_traducido = self._t(meses_base[mes_idx])
             
@@ -59,20 +58,24 @@ class ArticleCard(QFrame):
         font_titulo = QFont("Helvetica", 18, QFont.Weight.Bold)
         lbl_titulo.setFont(font_titulo)
         lbl_titulo.setWordWrap(True)
-        lbl_titulo.setMaximumHeight(80) # Limita a unas 3-4 líneas máximo
+        lbl_titulo.setMaximumHeight(80)
         lbl_titulo.setObjectName("lblTituloCard")
         text_layout.addWidget(lbl_titulo)
 
-        snippet = self._t("Abre el artículo para leer más...")
-        if full_art and isinstance(full_art.get("contenido"), dict):
-            if "html" in full_art["contenido"]:
-                html_limpio = re.sub(r'<style.*?</style>', '', full_art["contenido"]["html"], flags=re.DOTALL)
-                texto_completo = re.sub(r'<[^>]*>', '', html_limpio)
-            else:
-                texto_completo = full_art["contenido"].get("texto", "")
-            texto_limpio = re.sub(r'\[IMG_\d+\]', '', texto_completo)
-            texto_limpio = " ".join(texto_limpio.split())
-            snippet = (texto_limpio[:180] + "...") if len(texto_limpio) > 180 else texto_limpio
+        # --- NUEVO: Snippet especial para respuestas ---
+        if art.get("respuesta_a"):
+            snippet = f"↩️ {self._t('Artículo en respuesta a')} \"{art.get('respuesta_a_titulo', '')}\" {self._t('del autor')} \"{art.get('respuesta_a_autor_nombre', '')}\""
+        else:
+            snippet = self._t("Abre el artículo para leer más...")
+            if full_art and isinstance(full_art.get("contenido"), dict):
+                if "html" in full_art["contenido"]:
+                    html_limpio = re.sub(r'<style.*?</style>', '', full_art["contenido"]["html"], flags=re.DOTALL)
+                    texto_completo = re.sub(r'<[^>]*>', '', html_limpio)
+                else:
+                    texto_completo = full_art["contenido"].get("texto", "")
+                texto_limpio = re.sub(r'\[IMG_\d+\]', '', texto_completo)
+                texto_limpio = " ".join(texto_limpio.split())
+                snippet = (texto_limpio[:180] + "...") if len(texto_limpio) > 180 else texto_limpio
         
         lbl_snippet = QLabel(snippet)
         lbl_snippet.setObjectName("lblSnippet")
@@ -88,7 +91,11 @@ class ArticleCard(QFrame):
         texto_meta = f"{self._t('Categoría:')} {cat_traducida}"
         if etiquetas:
             texto_meta += f"   |   {self._t('Etiquetas:')} {etiquetas}"
-        texto_meta += f"   |   ★ {likes}   🖫 {respaldos} {self._t('respaldos')}   |   {self._t('Idioma:')} {self._t(idioma_art)}"
+        texto_meta += f"   |   ★ {likes}   🖫 {respaldos} {self._t('respaldos')}"
+        # NUEVO: Añadir contador de respuestas si tiene
+        if respuestas_count > 0:
+            texto_meta += f"   |   💬 {respuestas_count} {self._t('respuestas')}"
+        texto_meta += f"   |   {self._t('Idioma:')} {self._t(idioma_art)}"
         
         lbl_metricas = QLabel(texto_meta)
         lbl_metricas.setObjectName("lblMetricas")
@@ -151,7 +158,13 @@ class BlogNetWindow(QMainWindow):
         self.editando_id = None
         self.editando_id = None
         self.coleccion_actual = None
+        self.respondiendo_a = None
         self.indice_coleccion = 0
+        # Timer para restaurar el título de "Leyendo" después de una descarga masiva
+        from PyQt6.QtCore import QTimer
+        self.timer_respaldo = QTimer(self)
+        self.timer_respaldo.setSingleShot(True)
+        self.timer_respaldo.timeout.connect(self._restaurar_titulo_lectura)
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -191,6 +204,7 @@ class BlogNetWindow(QMainWindow):
         self.tab_mi_espacio = QWidget()
         self.tab_autores = QWidget()
         self.tab_avisos = QWidget()
+        self.tab_colecciones = QWidget()
 
         self.tabs.addTab(self.tab_descubrir, self._t("Descubrir"))
         self.tabs.addTab(self.tab_leyendo, self._t("Leyendo"))
@@ -198,6 +212,7 @@ class BlogNetWindow(QMainWindow):
         self.tabs.addTab(self.tab_mi_espacio, self._t("Mi espacio"))
         self.tabs.addTab(self.tab_autores, self._t("Autores"))
         self.tabs.addTab(self.tab_avisos, self._t("Avisos"))
+        self.tabs.addTab(self.tab_colecciones, self._t("Colecciones de la comunidad"))
 
         self._construir_tab_descubrir()
         self._construir_tab_leyendo()
@@ -205,6 +220,7 @@ class BlogNetWindow(QMainWindow):
         self._construir_tab_mi_espacio()
         self._construir_tab_autores()
         self._construir_tab_avisos()
+        self._construir_tab_colecciones()
         
         self._cargar_datos_en_ui()
         
@@ -433,6 +449,16 @@ class BlogNetWindow(QMainWindow):
         self.lista_top_articulos.itemDoubleClicked.connect(self._abrir_desde_top)
         layout_der.addWidget(self.lista_top_articulos, stretch=1)
 
+        layout_der.addSpacing(15)
+        self.btn_ver_colecciones = QPushButton(self._t("📚 Colecciones de la comunidad"))
+        self.btn_ver_colecciones.clicked.connect(lambda: self.tabs.setCurrentWidget(self.tab_colecciones))
+        layout_der.addWidget(self.btn_ver_colecciones)
+        lbl_explicacion = QLabel(self._t("La comunidad de BlogNet puede crear colecciones de artículos de uno o varios autores sobre una temática. Aquí las encontrarás todas."))
+        lbl_explicacion.setWordWrap(True)
+        lbl_explicacion.setStyleSheet("font-size: 11px; color: gray; font-style: italic;")
+        layout_der.addWidget(lbl_explicacion)
+        layout_der.addSpacing(15)
+        
         layout_der.addWidget(QLabel(self._t("<b>👤 Autores destacados</b>")))
         self.combo_tiempo_autores = QComboBox()
         self.combo_tiempo_autores.addItems([self._t("Este mes"), self._t("Esta semana"), self._t("Hoy")])
@@ -582,6 +608,9 @@ class BlogNetWindow(QMainWindow):
         self.btn_seguir = QPushButton(self._t("Seguir autor"))
         self.btn_respaldar = QPushButton(self._t("Seguir y Respaldar"))
         self.btn_ver_autor = QPushButton(self._t("Ver autor"))
+        self.btn_responder = QPushButton(self._t("↩️ Responder"))
+        self.btn_responder.setStyleSheet("background-color: #005a9e; color: white; font-weight: bold;")
+        self.btn_responder.clicked.connect(self._preparar_respuesta)
         self.btn_quitar_etiqueta = QPushButton(self._t("Quitarme la etiqueta"))
         self.btn_quitar_etiqueta.setStyleSheet("background-color: #d9534f; color: white; font-weight: bold;")
         self.btn_quitar_etiqueta.clicked.connect(self._quitar_etiqueta_actual)
@@ -606,6 +635,7 @@ class BlogNetWindow(QMainWindow):
         self.frame_botones_lectura.addWidget(self.btn_seguir)
         self.frame_botones_lectura.addWidget(self.btn_respaldar)
         self.frame_botones_lectura.addWidget(self.btn_ver_autor)
+        self.frame_botones_lectura.addWidget(self.btn_responder)
         self.frame_botones_lectura.addWidget(self.btn_quitar_etiqueta)
         self.frame_botones_lectura.addSpacing(10)
         self.frame_botones_lectura.addWidget(self.lbl_heart)
@@ -623,6 +653,7 @@ class BlogNetWindow(QMainWindow):
         self.btn_seguir.hide()
         self.btn_respaldar.hide()
         self.btn_ver_autor.hide()
+        self.btn_responder.hide()
         self.lbl_heart.hide()
         self.lbl_count.hide()
         self.btn_zoom_in.hide()
@@ -971,11 +1002,31 @@ class BlogNetWindow(QMainWindow):
             QMessageBox.warning(self, self._t("Error"), self._t("La red no está conectada."))
             return
 
-        # --- NUEVO: CONTROL ANTI-SPAM (Solo para artículos nuevos, no para ediciones) ---
+        # --- FILTRO ANTI-TROLL (solo si es una respuesta) ---
+        texto_plano = self.texto_redactar.toPlainText()
+        if self.respondiendo_a:
+            palabras = len(texto_plano.split())
+            if palabras < 100:
+                QMessageBox.warning(self, "Filtro anti-spam", "Este artículo da para más conversación. Desarrolla más tu idea (mínimo 100 palabras).")
+                return
+            from collections import Counter
+            letras = [c.lower() for c in texto_plano if c.isalpha()]
+            if letras:
+                conteo_letras = Counter(letras)
+                letra_mas_comun, cantidad_maxima = conteo_letras.most_common(1)[0]
+                proporcion_maxima = cantidad_maxima / len(letras)
+                
+                # Si una sola letra ocupa más del 25% del texto, es spam repetitivo (ej. "ajajajaja")
+                if proporcion_maxima > 0.25:
+                    QMessageBox.warning(self, "Filtro anti-spam", "El texto parece repetitivo. Por favor, escribe una respuesta real.")
+                    return
+        # -----------------------------------------------------
+
+        # --- CONTROL ANTI-SPAM (Solo para artículos nuevos, no para ediciones) ---
         if not self.editando_id:
             ultimo_post = self.datos_db["config"].get("ultimo_post_ts", 0)
             ahora = time.time()
-            if ahora - ultimo_post < 300: # 300 segundos = 5 minutos
+            if ahora - ultimo_post < 300:
                 minutos_restantes = int((300 - (ahora - ultimo_post)) / 60) + 1
                 reply = QMessageBox.question(
                     self, 
@@ -990,13 +1041,12 @@ class BlogNetWindow(QMainWindow):
 
         lista_etiquetas = [e.strip() for e in etiquetas_raw.split(',') if e.strip()]
         html_content = self.texto_redactar.toHtml()
-        texto_plano = self.texto_redactar.toPlainText()
         
         if self.editando_id:
             articulo_id = self.editando_id
         else:
             articulo_id = f"{self.network.local_id[:8]}-{int(time.time())}"
-        es_edicion = bool(self.editando_id) # <-- NUEVO: Saber si estamos editando
+        es_edicion = bool(self.editando_id)
         
         idioma_publicar = next((i for i in IDIOMAS if self._t(i) == self.combo_idioma_publicar.currentText()), self.idioma_actual) if self.combo_idioma_publicar.currentText() != self._t("Automático") else self.idioma_actual
         
@@ -1022,6 +1072,13 @@ class BlogNetWindow(QMainWindow):
             "llave": llave, "firma": firma
         }
         
+        # Añadir campos de respuesta si aplica
+        if self.respondiendo_a:
+            anuncio["respuesta_a"] = self.respondiendo_a["id"]
+            anuncio["respuesta_a_titulo"] = self.respondiendo_a.get("titulo", "")
+            anuncio["respuesta_a_autor_nombre"] = self.respondiendo_a.get("autor_nombre", "")
+            anuncio["respuesta_a_autor_id"] = self.respondiendo_a.get("autor", "")
+        
         art_completo = anuncio.copy()
         art_completo["contenido"] = {"html": html_content, "texto": texto_plano, "imagenes": {}, "tags": {}}
         
@@ -1032,8 +1089,9 @@ class BlogNetWindow(QMainWindow):
                                    (articulo_id, json.dumps(art_completo, ensure_ascii=False)))
             self.db.conn.commit()
             if es_edicion:
-                self.db.limpiar_espacio_muerto() # <-- NUEVO: Si es edición, limpia imágenes viejas
-        # --- Enviar avisos de etiquetas (coincidencia exacta, sin @) ---
+                self.db.limpiar_espacio_muerto()
+        
+        # --- Enviar avisos de etiquetas ---
         for etiqueta in lista_etiquetas:
             etiqueta_limpia = etiqueta.strip().lower()
             for autor_id, perfil in self.datos_db.get("perfiles_autores", {}).items():
@@ -1044,41 +1102,29 @@ class BlogNetWindow(QMainWindow):
                         "autor": self.network.local_id, "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo")
                     }
                     self.network.enviar_tag_notification(autor_id, notif)
-        # -----------------------------------------
+
+        # --- Detectar menciones con @ en el texto ---
+        import re
+        menciones = re.findall(r'@(\w+)', texto_plano)
+        for mencion in set(menciones):
+            mencion_limpia = mencion.strip().lower()
+            for autor_id, perfil in self.datos_db.get("perfiles_autores", {}).items():
+                nombre_autor = perfil.get("nombre", "").strip().lower()
+                if nombre_autor and mencion_limpia == nombre_autor and autor_id != self.network.local_id:
+                    notif = {
+                        "articulo_id": articulo_id, "titulo": titulo,
+                        "autor": self.network.local_id, 
+                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"),
+                        "es_mencion": True
+                    }
+                    self.network.enviar_tag_notification(autor_id, notif)
+        
         # Actualizar el timestamp del último post para el anti-spam
         if not es_edicion:
             self.datos_db["config"]["ultimo_post_ts"] = time.time()
             if self.db: self.db.guardar_kv("ultimo_post_ts", self.datos_db["config"]["ultimo_post_ts"])
 
-        # Firmar el artículo COMPLETO (con contenido) y copiar la firma al anuncio ligero
-        datos_firma = {
-            "id": articulo_id, "titulo": titulo, "autor": self.network.local_id,
-            "etiquetas": lista_etiquetas, "tematica": categoria, "idioma": idioma_publicar,
-            "contenido_html": html_content
-        }
-        firma = self.network._firmar_mensaje(datos_firma)
-        llave = self.network.llave_publica
-        
-        art_completo["llave"] = llave
-        art_completo["firma"] = firma
-        anuncio["llave"] = llave
-        anuncio["firma"] = firma
-
-        # Firmar el artículo COMPLETO (con contenido) y copiar la firma al anuncio ligero
-        datos_firma = {
-            "id": articulo_id, "titulo": titulo, "autor": self.network.local_id,
-            "etiquetas": lista_etiquetas, "tematica": categoria, "idioma": idioma_publicar,
-            "contenido_html": html_content
-        }
-        firma = self.network._firmar_mensaje(datos_firma)
-        llave = self.network.llave_publica
-        
-        art_completo["llave"] = llave
-        art_completo["firma"] = firma
-        anuncio["llave"] = llave
-        anuncio["firma"] = firma
-
-        # NUEVO: Si es una edición, enviamos el TEXTO COMPLETO. Si es nuevo, el anuncio ligero.
+        # Publicar
         if es_edicion:
             art_completo["is_update"] = True
             self.network.publicar_articulo(art_completo) 
@@ -1093,10 +1139,23 @@ class BlogNetWindow(QMainWindow):
         self.editando_id = None
         self.coleccion_actual = None
         self.indice_coleccion = 0
+        self.respondiendo_a = None
+        self.entrada_titulo_ui.setPlaceholderText(self._t("Título:"))
         self.btn_publicar.setText(self._t("Publicar artículo"))
         self.entrada_titulo_ui.clear()
         self.entrada_etiquetas_ui.clear()
         self.texto_redactar.clear()
+
+    def _preparar_respuesta(self):
+        if not self.articulo_actual:
+            return
+        self.respondiendo_a = self.articulo_actual
+        self.tabs.setCurrentWidget(self.tab_redactar)
+        self.entrada_titulo_ui.clear()
+        self.entrada_titulo_ui.setPlaceholderText(f"Respondiendo a: {self.articulo_actual.get('titulo', '')}")
+        self.entrada_etiquetas_ui.setText(self.articulo_actual.get("autor_nombre", ""))
+        self.texto_redactar.clear()
+        self.btn_publicar.setText(self._t("Publicar respuesta"))
 
     def _construir_tab_mi_espacio(self):
         layout_principal = QHBoxLayout(self.tab_mi_espacio)
@@ -1533,6 +1592,120 @@ class BlogNetWindow(QMainWindow):
         
         self._refrescar_notificaciones()
 
+    def _construir_tab_colecciones(self):
+        layout = QVBoxLayout(self.tab_colecciones)
+        layout.setContentsMargins(20, 20, 20, 20)
+        
+        layout.addWidget(QLabel(self._t("<b>📚 Colecciones de la comunidad</b>")))
+        lbl_desc = QLabel(self._t("Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas."))
+        lbl_desc.setWordWrap(True)
+        layout.addWidget(lbl_desc)
+        
+        self.scroll_colecciones = QScrollArea()
+        self.scroll_colecciones.setWidgetResizable(True)
+        self.widget_colecciones = QWidget()
+        self.layout_colecciones = QVBoxLayout(self.widget_colecciones)
+        self.layout_colecciones.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.layout_colecciones.setSpacing(15)
+        self.scroll_colecciones.setWidget(self.widget_colecciones)
+        layout.addWidget(self.scroll_colecciones, stretch=1)
+        
+        layout_pag = QHBoxLayout()
+        self.btn_col_ant = QPushButton(self._t("◀ Anterior"))
+        self.btn_col_ant.clicked.connect(self._pagina_colecciones_anterior)
+        layout_pag.addWidget(self.btn_col_ant)
+        self.lbl_paginacion_col = QLabel(self._t("Página 1 de 1"))
+        self.lbl_paginacion_col.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_paginacion_col.setStyleSheet("font-weight: bold;")
+        layout_pag.addWidget(self.lbl_paginacion_col, stretch=1)
+        self.btn_col_sig = QPushButton(self._t("Siguiente ▶"))
+        self.btn_col_sig.clicked.connect(self._paginacion_colecciones_siguiente)
+        layout_pag.addWidget(self.btn_col_sig)
+        layout.addLayout(layout_pag)
+        
+        # Inicializar variables de paginación
+        self.pagina_colecciones_actual = 1
+        self.colecciones_por_pagina = 20
+        
+        self._actualizar_paginacion_colecciones()
+
+    def _actualizar_paginacion_colecciones(self):
+        # Limpiar el layout
+        for i in reversed(range(self.layout_colecciones.count())):
+            widget = self.layout_colecciones.itemAt(i).widget()
+            if widget is not None:
+                widget.deleteLater()
+        
+        # Obtener colecciones descubiertas (todas, incluidas las propias)
+        colecciones = list(self.datos_db.get("mis_colecciones", {}).values()) + list(self.datos_db.get("colecciones_descubiertas", {}).values())
+        
+        # Ordenar por fecha de creación (más recientes primero)
+        def fecha_col(c):
+            try:
+                return int(c["id"].split("-")[-1])
+            except:
+                return 0
+        colecciones.sort(key=fecha_col, reverse=True)
+        
+        total = len(colecciones)
+        total_pags = max(1, (total + self.colecciones_por_pagina - 1) // self.colecciones_por_pagina)
+        
+        if self.pagina_colecciones_actual > total_pags: self.pagina_colecciones_actual = total_pags
+        if self.pagina_colecciones_actual < 1: self.pagina_colecciones_actual = 1
+        
+        inicio = (self.pagina_colecciones_actual - 1) * self.colecciones_por_pagina
+        fin = inicio + self.colecciones_por_pagina
+        
+        self.lbl_paginacion_col.setText(self._t("Página {pag} de {total_pags}, mostrando {mostrando} de {total} colecciones").format(
+            pag=self.pagina_colecciones_actual, total_pags=total_pags, 
+            mostrando=min(total, self.colecciones_por_pagina), total=total))
+        
+        for col in colecciones[inicio:fin]:
+            card = self._crear_tarjeta_coleccion(col)
+            self.layout_colecciones.addWidget(card)
+    
+    def _crear_tarjeta_coleccion(self, col):
+        frame = QFrame()
+        frame.setObjectName("articleCard")
+        frame.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(20, 20, 20, 20)
+        
+        titulo = QLabel(f"📚 {col.get('titulo', 'Sin título')}")
+        font = QFont("Helvetica", 16, QFont.Weight.Bold)
+        titulo.setFont(font)
+        titulo.setWordWrap(True)
+        layout.addWidget(titulo)
+        
+        autor = col.get('autor_nombre', 'Desconocido')
+        num_arts = len(col.get('articulos', []))
+        desc = col.get('descripcion', '')
+        
+        lbl_meta = QLabel(f"👤 {autor}   |   📄 {num_arts} {self._t('artículos')}")
+        lbl_meta.setObjectName("lblAutorFecha")
+        layout.addWidget(lbl_meta)
+        
+        if desc:
+            lbl_desc = QLabel(desc)
+            lbl_desc.setWordWrap(True)
+            lbl_desc.setObjectName("lblSnippet")
+            layout.addWidget(lbl_desc)
+        
+        # Guardar el id de la colección en el frame para el clic
+        frame.setProperty("col_id", col["id"])
+        frame.mousePressEvent = lambda event, c=col: self._abrir_coleccion(c["id"])
+        
+        return frame
+    
+    def _pagina_colecciones_anterior(self):
+        if self.pagina_colecciones_actual > 1:
+            self.pagina_colecciones_actual -= 1
+            self._actualizar_paginacion_colecciones()
+    
+    def _paginacion_colecciones_siguiente(self):
+        self.pagina_colecciones_actual += 1
+        self._actualizar_paginacion_colecciones()
+
     def _refrescar_notificaciones(self):
         if not hasattr(self, 'lista_notificaciones_ui'): return
         self.lista_notificaciones_ui.clear()
@@ -1772,6 +1945,15 @@ class BlogNetWindow(QMainWindow):
         self._actualizar_barra_espacio()
         self.lbl_titulo_lectura.setText(f"📥 Descargando: {art.get('titulo', '')}")
         self.actualizar_paginacion()
+        # Reiniciar el timer: si pasan 3 segundos sin nuevos respaldos, se restaura el título
+        self.timer_respaldo.start(3000)
+
+    def _restaurar_titulo_lectura(self):
+        # Si hay un artículo abierto, restaurar su título. Si no, mostrar el mensaje por defecto.
+        if self.articulo_actual and self.articulo_actual.get("titulo"):
+            self.lbl_titulo_lectura.setText(self.articulo_actual["titulo"])
+        else:
+            self.lbl_titulo_lectura.setText(self._t("Doble clic para leer"))
 
     def _borrar_articulo_guardado(self):
         item_sel = self.lista_guardados_ui.currentItem()
@@ -1910,6 +2092,26 @@ class BlogNetWindow(QMainWindow):
             if peer not in self.articulo_actual.get("likes", []):
                 self.articulo_actual["likes"].append(peer)
                 self.lbl_count.setText(f"({len(self.articulo_actual['likes'])})")
+                
+        # 3. NUEVO: Si el artículo es MÍO, notificar el "Me gusta"
+        if aid in self.datos_db["mis_articulos"]:
+            nombre_peer = self.datos_db["perfiles_autores"].get(peer, {}).get("nombre", "Alguien")
+            titulo_art = self.datos_db["mis_articulos"][aid].get("titulo", "tu artículo")
+            notif = {
+                "tipo": "like",
+                "articulo_id": aid,
+                "titulo": f"⭐ A {nombre_peer} le gustó tu artículo: {titulo_art}",
+                "autor": peer,
+                "autor_nombre": nombre_peer
+            }
+            if "notificaciones_etiquetas" not in self.datos_db["config"]:
+                self.datos_db["config"]["notificaciones_etiquetas"] = []
+            # Evitar notificaciones duplicadas del mismo peer
+            if not any(n.get("tipo") == "like" and n.get("autor") == peer and n.get("articulo_id") == aid for n in self.datos_db["config"]["notificaciones_etiquetas"]):
+                self.datos_db["config"]["notificaciones_etiquetas"].append(notif)
+                if self.db: self.db.guardar_kv("notificaciones_etiquetas", self.datos_db["config"]["notificaciones_etiquetas"])
+                self._refrescar_notificaciones()
+                self.tabs.setTabText(5, self._t("Avisos (¡Nuevo!)"))
                 
         self.actualizar_paginacion()
         self._actualizar_top_articulos()
@@ -2101,7 +2303,44 @@ class BlogNetWindow(QMainWindow):
         # 3. Avisos de seguidores
         # 2.5 Notificaciones de etiquetas (NUEVO: Evita el KeyError)
         if art.get("is_tag_notification"):
+            data = art.get("data", {})
+            if data.get("es_mencion"):
+                notif = {
+                    "tipo": "mencion",
+                    "articulo_id": data.get("articulo_id"),
+                    "titulo": f"📢 {data.get('autor_nombre', 'Alguien')} te mencionó en: {data.get('titulo', '')}",
+                    "autor": data.get("autor"),
+                    "autor_nombre": data.get("autor_nombre", "Desconocido")
+                }
+                if "notificaciones_etiquetas" not in self.datos_db["config"]:
+                    self.datos_db["config"]["notificaciones_etiquetas"] = []
+                self.datos_db["config"]["notificaciones_etiquetas"].append(notif)
+                if self.db: self.db.guardar_kv("notificaciones_etiquetas", self.datos_db["config"]["notificaciones_etiquetas"])
+                self._refrescar_notificaciones()
+                self.tabs.setTabText(5, self._t("Avisos (¡Nuevo!)"))
             return
+
+        # 2.55 Anuncios de colecciones (pestaña "Colecciones de la comunidad")
+        if art.get("is_coleccion_anuncio"):
+            data = art["data"]
+            col_id = data.get("id")
+            if col_id and col_id not in self.datos_db["mis_colecciones"]:
+                # Guardar como colección descubierta (sin la lista completa de artículos)
+                self.datos_db["colecciones_descubiertas"][col_id] = {
+                    "id": col_id,
+                    "titulo": data.get("titulo", ""),
+                    "descripcion": data.get("descripcion", ""),
+                    "autor": data.get("autor", ""),
+                    "autor_nombre": data.get("autor_nombre", "Anónimo"),
+                    "articulos": []  # Se llenará cuando se abra la colección
+                }
+                if self.db:
+                    self.db.cursor.execute("INSERT OR REPLACE INTO colecciones (id, datos, es_propia) VALUES (?, ?, 0)", 
+                                           (col_id, json.dumps(self.datos_db["colecciones_descubiertas"][col_id], ensure_ascii=False)))
+                    self.db.conn.commit()
+                self._actualizar_paginacion_colecciones()
+            return
+
         # 2.6 Notificaciones de colecciones
         if art.get("is_collection_notification"):
             data = art["data"]
@@ -2193,6 +2432,25 @@ class BlogNetWindow(QMainWindow):
                     if peer in a["respaldos_peers"]: a["respaldos_peers"].remove(peer)
                 a["respaldos"] = len(a["respaldos_peers"])
                 self.mostrar_articulo_completo(a)
+
+            # 5. NUEVO: Notificar al autor si es un respaldo nuevo
+            if tipo == "save" and aid in self.datos_db["mis_articulos"]:
+                nombre_peer = self.datos_db["perfiles_autores"].get(peer, {}).get("nombre", "Alguien")
+                titulo_art = self.datos_db["mis_articulos"][aid].get("titulo", "tu artículo")
+                notif = {
+                    "tipo": "backup",
+                    "articulo_id": aid,
+                    "titulo": f"🛡️ {nombre_peer} está respaldando tu artículo: {titulo_art}",
+                    "autor": peer,
+                    "autor_nombre": nombre_peer
+                }
+                if "notificaciones_etiquetas" not in self.datos_db["config"]:
+                    self.datos_db["config"]["notificaciones_etiquetas"] = []
+                if not any(n.get("tipo") == "backup" and n.get("autor") == peer and n.get("articulo_id") == aid for n in self.datos_db["config"]["notificaciones_etiquetas"]):
+                    self.datos_db["config"]["notificaciones_etiquetas"].append(notif)
+                    if self.db: self.db.guardar_kv("notificaciones_etiquetas", self.datos_db["config"]["notificaciones_etiquetas"])
+                    self._refrescar_notificaciones()
+                    self.tabs.setTabText(5, self._t("Avisos (¡Nuevo!)"))
                 
             self.actualizar_paginacion()
             return
@@ -2372,12 +2630,14 @@ class BlogNetWindow(QMainWindow):
         self.lbl_paginacion.setText(self._t("Página {pag} de {total_pags}, mostrando {mostrando} de {total} artículos").format(pag=self.pagina_actual, total_pags=total_pags, mostrando=min(total, self.articulos_por_pagina), total=total))
 
         for art in art_filtrados[inicio:fin]:
-            # NUEVO: Buscar la imagen/texto en guardados, y si no está, en mis_articulos
             full_art = next((a for a in self.datos_db["articulos_guardados"].values() if a["id"] == art["id"]), None)
             if not full_art:
                 full_art = self.datos_db.get("mis_articulos", {}).get(art["id"])
-                
-            card = ArticleCard(art, full_art, self.idioma_actual)
+            
+            # NUEVO: Contar cuántas respuestas tiene este artículo en los datos locales
+            respuestas_count = sum(1 for a in self.datos_db["articulos_descubiertos"] if a.get("respuesta_a") == art["id"])
+            
+            card = ArticleCard(art, full_art, self.idioma_actual, respuestas_count)
             card.clicked.connect(self.abrir_articulo)
             self.layout_tarjetas.addWidget(card)
             
@@ -2507,6 +2767,7 @@ class BlogNetWindow(QMainWindow):
                 item = lista.item(i)
                 if item.isSelected():
                     seleccionados.append(item.data(Qt.ItemDataRole.UserRole))
+            seleccionados = list(dict.fromkeys(seleccionados)) # Eliminar duplicados
             if not seleccionados:
                 QMessageBox.warning(dialog, self._t("Error"), self._t("Selecciona al menos un artículo."))
                 return
@@ -2523,7 +2784,15 @@ class BlogNetWindow(QMainWindow):
                 self.db.cursor.execute("INSERT OR REPLACE INTO colecciones (id, datos, es_propia) VALUES (?, ?, 1)", (col_id, json.dumps(col, ensure_ascii=False)))
                 self.db.conn.commit()
             
-            self.network.publicar_coleccion(col)
+            anuncio_ligero = {
+                "id": col_id, "titulo": titulo, "descripcion": col["descripcion"],
+                "autor": self.network.local_id, 
+                "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"),
+                "num_articulos": len(seleccionados)
+            }
+            self.network.publicar_coleccion(anuncio_ligero)
+
+            self._actualizar_paginacion_colecciones()
             
             # Notificar a los autores originales de los artículos incluidos
             for aid in seleccionados:
@@ -2611,6 +2880,7 @@ class BlogNetWindow(QMainWindow):
                 item = lista.item(i)
                 if item.isSelected():
                     seleccionados.append(item.data(Qt.ItemDataRole.UserRole))
+            seleccionados = list(dict.fromkeys(seleccionados)) # Eliminar duplicados
             if not seleccionados:
                 QMessageBox.warning(dialog, self._t("Error"), self._t("Selecciona al menos un artículo."))
                 return
@@ -2840,10 +3110,12 @@ class BlogNetWindow(QMainWindow):
         if es_mio:
             self.btn_editar.show()
             self.btn_borrar.show()
+            self.btn_responder.hide()
         else:
             self.btn_guardar.show()
             self.btn_seguir.show()
             self.btn_respaldar.show()
+            self.btn_responder.show()
 
         # Mostrar botón de quitar etiqueta si estoy etiquetado (y no he revocado ya)
         mi_nombre = self.datos_db["config"].get("nombre_usuario", "").strip().lower()

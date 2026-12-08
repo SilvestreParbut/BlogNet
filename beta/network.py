@@ -65,6 +65,8 @@ class NetworkManager(QObject):
         for tematica in TEMATICAS:
             self.node.subscribe(f"blog:tematica:{tematica}:{mes_actual}", self._al_recibir_anuncio)
             self.node.subscribe(f"blog:tematica:{tematica}:{mes_pasado}", self._al_recibir_anuncio)
+
+        self.node.subscribe("blog:colecciones", self._al_recibir_coleccion)
             
         self.node.on_json("sync_response", self._al_recibir_sync_response)
         self.node.on_json("sync_request", self._al_recibir_sync_request)
@@ -218,6 +220,30 @@ class NetworkManager(QObject):
         except Exception:
             pass
 
+    def _al_recibir_coleccion(self, peer_id, topic, data):
+        try:
+            anuncio = json.loads(data.decode())
+            if not anuncio.get("es_anuncio_coleccion"):
+                return
+            # Verificar firma
+            if "llave" in anuncio and "firma" in anuncio:
+                try:
+                    datos_firma = {
+                        "id": anuncio["id"], "titulo": anuncio["titulo"],
+                        "descripcion": anuncio.get("descripcion", ""),
+                        "autor": anuncio["autor"],
+                        "num_articulos": anuncio.get("num_articulos", 0)
+                    }
+                    vk = nacl.signing.VerifyKey(anuncio["llave"], encoder=nacl.encoding.HexEncoder)
+                    vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(anuncio["firma"]))
+                except Exception:
+                    print(f"⚠️ Firma inválida en anuncio de colección de {peer_id[:8]}. Ignorada.")
+                    return
+            # Emitir a la UI para que se guarde como colección descubierta
+            self.nuevo_articulo_recibido.emit({"is_coleccion_anuncio": True, "data": anuncio})
+        except Exception:
+            pass
+
     def publicar_articulo(self, anuncio_ligero):
         def _publicar():
             try:
@@ -281,14 +307,14 @@ class NetworkManager(QObject):
 
     def pedir_articulo(self, articulo_id, autor_id, es_respaldo=False):
         def _pedir():
-            # 1. Intentar enviar al autor directamente (puede fallar si está desconectado)
+            # 1. Intentar enviar al autor directamente (si falla, es normal: está desconectado)
             if autor_id:
                 try:
                     self.node.send_json(autor_id, "get_article", {"id": articulo_id, "target": autor_id, "es_respaldo": es_respaldo})
-                except Exception as e:
-                    print(f"⚠️ Autor no disponible ({autor_id[:8]}). Se buscará en respaldos. Detalle: {e}")
+                except Exception:
+                    pass  # Silencioso: el autor está offline, los respaldos responderán
             
-            # 2. Broadcast a toda la red (siempre se ejecuta, incluso si el autor falló)
+            # 2. Broadcast a toda la red (siempre se ejecuta)
             try:
                 self.node.broadcast_json("get_article", {"id": articulo_id, "es_respaldo": es_respaldo})
             except Exception as e:
@@ -315,6 +341,15 @@ class NetworkManager(QObject):
             self.respaldo_recibido.emit(value)
         else:
             self.articulo_completo_recibido.emit(value)
+
+        # LÍMITE DE TAMAÑO: Rechazar artículos de más de 5 MB
+        try:
+            tamano_bytes = len(json.dumps(value, ensure_ascii=False).encode('utf-8'))
+            if tamano_bytes > 5 * 1024 * 1024:  # 5 MB
+                print(f"⚠️ Artículo demasiado grande de {peer_id[:8]} ({tamano_bytes / 1024 / 1024:.1f} MB). Rechazado.")
+                return
+        except Exception:
+            pass
 
     def enviar_like(self, articulo_id, autor_id):
         def _enviar():
@@ -418,16 +453,25 @@ class NetworkManager(QObject):
     def publicar_coleccion(self, coleccion):
         def _enviar():
             try:
-                datos_firma = {
-                    "id": coleccion["id"], "titulo": coleccion["titulo"],
+                # Anuncio ligero: solo los metadatos, sin la lista completa de artículos
+                anuncio_ligero = {
+                    "id": coleccion["id"],
+                    "titulo": coleccion["titulo"],
                     "descripcion": coleccion.get("descripcion", ""),
-                    "articulos": coleccion.get("articulos", []),
-                    "autor": coleccion["autor"]
+                    "autor": coleccion["autor"],
+                    "autor_nombre": coleccion.get("autor_nombre", "Anónimo"),
+                    "num_articulos": len(coleccion.get("articulos", [])),
+                    "es_anuncio_coleccion": True
                 }
-                col_firmada = coleccion.copy()
-                col_firmada["llave"] = self.llave_publica
-                col_firmada["firma"] = self._firmar_mensaje(datos_firma)
-                self.node.publish("blog:colecciones", json.dumps(col_firmada).encode())
+                datos_firma = {
+                    "id": anuncio_ligero["id"], "titulo": anuncio_ligero["titulo"],
+                    "descripcion": anuncio_ligero["descripcion"],
+                    "autor": anuncio_ligero["autor"],
+                    "num_articulos": anuncio_ligero["num_articulos"]
+                }
+                anuncio_ligero["llave"] = self.llave_publica
+                anuncio_ligero["firma"] = self._firmar_mensaje(datos_firma)
+                self.node.publish("blog:colecciones", json.dumps(anuncio_ligero).encode())
             except Exception as e:
                 print(f"Error publicando colección: {e}")
         threading.Thread(target=_enviar, daemon=True).start()
@@ -484,26 +528,39 @@ class NetworkManager(QObject):
     def enviar_notificacion_coleccion(self, autor_id, datos_notif):
         def _enviar():
             try:
-                self.node.send_json(autor_id, "collection_notification", datos_notif)
-            except Exception: pass
+                # Firmar los datos de la notificación
+                datos_firma = {
+                    "articulo_id": datos_notif.get("articulo_id"),
+                    "titulo": datos_notif.get("titulo"),
+                    "coleccion_titulo": datos_notif.get("coleccion_titulo"),
+                    "autor": datos_notif.get("autor"),
+                    "autor_nombre": datos_notif.get("autor_nombre")
+                }
+                payload = datos_firma.copy()
+                payload["llave"] = self.llave_publica
+                payload["firma"] = self._firmar_mensaje(datos_firma)
+                self.node.send_json(autor_id, "collection_notification", payload)
+            except Exception as e:
+                print(f"Error enviando notificación de colección: {e}")
         threading.Thread(target=_enviar, daemon=True).start()
     def _al_recibir_notificacion_coleccion(self, peer_id, value):
-        # Verificar firma de la colección
+        # Verificar firma de la notificación
         if "llave" in value and "firma" in value:
             try:
                 datos_firma = {
-                    "id": value["id"], "titulo": value["titulo"],
-                    "descripcion": value.get("descripcion", ""),
-                    "articulos": value.get("articulos", []),
-                    "autor": value["autor"]
+                    "articulo_id": value.get("articulo_id"),
+                    "titulo": value.get("titulo"),
+                    "coleccion_titulo": value.get("coleccion_titulo"),
+                    "autor": value.get("autor"),
+                    "autor_nombre": value.get("autor_nombre")
                 }
                 vk = nacl.signing.VerifyKey(value["llave"], encoder=nacl.encoding.HexEncoder)
                 vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
             except Exception:
-                print(f"⚠️ Firma inválida en colección de {peer_id[:8]}. Ignorada.")
+                print(f"⚠️ Firma inválida en notificación de colección de {peer_id[:8]}. Ignorada.")
                 return
         else:
-            print(f"⚠️ Colección sin firma de {peer_id[:8]}. Ignorada.")
+            print(f"⚠️ Notificación de colección sin firma de {peer_id[:8]}. Ignorada.")
             return
         self.nuevo_articulo_recibido.emit({"is_collection_notification": True, "data": value})
 
