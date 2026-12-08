@@ -169,6 +169,18 @@ class NetworkManager(QObject):
             anuncio = json.loads(data.decode())
             if topic == "blog:system:profiles":
                 if self.datos_db is not None:
+                    # Verificar firma del perfil
+                    if "llave" in anuncio and "firma" in anuncio:
+                        try:
+                            datos_firma = {k: v for k, v in anuncio.items() if k not in ["llave", "firma"]}
+                            vk = nacl.signing.VerifyKey(anuncio["llave"], encoder=nacl.encoding.HexEncoder)
+                            vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(anuncio["firma"]))
+                        except Exception:
+                            print(f"⚠️ Firma inválida en perfil de {peer_id[:8]}. Ignorado.")
+                            return
+                    else:
+                        print(f"⚠️ Perfil sin firma de {peer_id[:8]}. Ignorado.")
+                        return
                     self.datos_db["perfiles_autores"][anuncio["autor"]] = {
                         "nombre": anuncio.get("nombre", ""),
                         "descripcion": anuncio.get("descripcion", ""),
@@ -179,6 +191,30 @@ class NetworkManager(QObject):
                 return
                 
             if anuncio.get("is_delete"):
+                # Verificar firma de la lápida
+                if "llave" not in anuncio or "firma" not in anuncio:
+                    print(f"⚠️ Lápida sin firma de {peer_id[:8]}. Ignorada.")
+                    return
+                try:
+                    datos_firma = {"id": anuncio["id"], "is_delete": True, "autor": anuncio["autor"]}
+                    vk = nacl.signing.VerifyKey(anuncio["llave"], encoder=nacl.encoding.HexEncoder)
+                    vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(anuncio["firma"]))
+                except Exception:
+                    print(f"⚠️ Firma inválida en lápida de {peer_id[:8]}. Ignorada.")
+                    return
+                # Verificar que quien firma la lápida es el autor del artículo
+                es_autor = False
+                if self.datos_db:
+                    art = self.datos_db.get("mis_articulos", {}).get(anuncio["id"])
+                    if not art:
+                        art = self.datos_db.get("articulos_guardados", {}).get(anuncio["id"])
+                    if not art:
+                        art = next((a for a in self.datos_db.get("articulos_descubiertos", []) if a["id"] == anuncio["id"]), None)
+                    if art and art.get("autor") == anuncio["autor"]:
+                        es_autor = True
+                if not es_autor:
+                    print(f"⚠️ Lápida de {peer_id[:8]} para artículo ajeno. Ignorada.")
+                    return
                 self.articulo_borrado.emit(anuncio["id"])
             else:
                 # --- NUEVO: Verificar firma si el artículo la tiene ---
@@ -317,17 +353,39 @@ class NetworkManager(QObject):
 
     def _al_recibir_save_ping(self, peer_id, value):
         aid = value.get("id")
+        if not aid: return
+        if "llave" in value and "firma" in value:
+            try:
+                datos_firma = {"id": aid, "peer": value.get("peer"), "tipo": "save"}
+                vk = nacl.signing.VerifyKey(value["llave"], encoder=nacl.encoding.HexEncoder)
+                vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
+            except Exception:
+                print(f"⚠️ Firma inválida en save_ping de {peer_id[:8]}. Ignorado.")
+                return
+        else:
+            return
         peers_remotos = value.get("respaldos_peers", [])
-        if aid:
-            self.nuevo_articulo_recibido.emit({"id": aid, "is_ping": True, "peer": peer_id, "tipo": "save", "respaldos_peers": peers_remotos})
+        self.nuevo_articulo_recibido.emit({"id": aid, "is_ping": True, "peer": value.get("peer"), "tipo": "save", "respaldos_peers": peers_remotos})
 
     def _al_recibir_remove_ping(self, peer_id, value):
         aid = value.get("id")
-        if aid:
-            self.nuevo_articulo_recibido.emit({"id": aid, "is_ping": True, "peer": peer_id, "tipo": "remove"})
+        if not aid: return
+        # remove_ping no se firma actualmente; lo dejamos pasar pero usamos peer_id de la conexión
+        self.nuevo_articulo_recibido.emit({"id": aid, "is_ping": True, "peer": peer_id, "tipo": "remove"})
 
     def _al_recibir_follow_ping(self, peer_id, value):
-        self.nuevo_articulo_recibido.emit({"is_follow_ping": True, "peer": peer_id, "nombre": value.get("nombre"), "tipo": value.get("tipo")})
+        if "llave" in value and "firma" in value:
+            try:
+                datos_firma = {"peer": value.get("peer"), "nombre": value.get("nombre"), "tipo": value.get("tipo")}
+                vk = nacl.signing.VerifyKey(value["llave"], encoder=nacl.encoding.HexEncoder)
+                vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
+            except Exception:
+                print(f"⚠️ Firma inválida en follow_ping de {peer_id[:8]}. Ignorado.")
+                return
+        else:
+            print(f"⚠️ Follow_ping sin firma de {peer_id[:8]}. Ignorado.")
+            return
+        self.nuevo_articulo_recibido.emit({"is_follow_ping": True, "peer": value.get("peer"), "nombre": value.get("nombre"), "tipo": value.get("tipo")})
 
     def _al_recibir_tag_notification(self, peer_id, value):
         self.nuevo_articulo_recibido.emit({"is_tag_notification": True, "data": value})
@@ -363,8 +421,18 @@ class NetworkManager(QObject):
     def publicar_coleccion(self, coleccion):
         def _enviar():
             try:
-                self.node.publish("blog:colecciones", json.dumps(coleccion).encode())
-            except: pass
+                datos_firma = {
+                    "id": coleccion["id"], "titulo": coleccion["titulo"],
+                    "descripcion": coleccion.get("descripcion", ""),
+                    "articulos": coleccion.get("articulos", []),
+                    "autor": coleccion["autor"]
+                }
+                col_firmada = coleccion.copy()
+                col_firmada["llave"] = self.llave_publica
+                col_firmada["firma"] = self._firmar_mensaje(datos_firma)
+                self.node.publish("blog:colecciones", json.dumps(col_firmada).encode())
+            except Exception as e:
+                print(f"Error publicando colección: {e}")
         threading.Thread(target=_enviar, daemon=True).start()
 
     def enviar_coleccion_descargada(self, autor_id, col_id):
@@ -381,8 +449,10 @@ class NetworkManager(QObject):
 
     def enviar_lapida(self, articulo_id):
         def _enviar():
-            anuncio = {"id": articulo_id, "is_delete": True, "autor": self.local_id, "llave": self.llave_publica}
-            anuncio["firma"] = self._firmar_mensaje(anuncio) # <-- Firma restaurada
+            datos_firma = {"id": articulo_id, "is_delete": True, "autor": self.local_id}
+            anuncio = datos_firma.copy()
+            anuncio["llave"] = self.llave_publica
+            anuncio["firma"] = self._firmar_mensaje(datos_firma)
             try:
                 mes_actual = datetime.datetime.now().strftime("%Y-%m")
                 for tematica in TEMATICAS:
@@ -392,14 +462,24 @@ class NetworkManager(QObject):
 
     def enviar_save_ping(self, articulo_id, autor_id, respaldos_peers):
         def _enviar():
-            try: self.node.send_json(autor_id, "save_ping", {"id": articulo_id, "respaldos_peers": respaldos_peers})
+            try:
+                datos_firma = {"id": articulo_id, "peer": self.local_id, "tipo": "save"}
+                payload = datos_firma.copy()
+                payload["respaldos_peers"] = respaldos_peers
+                payload["llave"] = self.llave_publica
+                payload["firma"] = self._firmar_mensaje(datos_firma)
+                self.node.send_json(autor_id, "save_ping", payload)
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
 
     def publicar_backup(self, articulo_id, respaldos_peers):
         def _enviar():
             try:
-                payload = {"id": articulo_id, "peer": self.local_id, "tipo": "backup", "respaldos_peers": respaldos_peers}
+                datos_firma = {"id": articulo_id, "peer": self.local_id, "tipo": "backup"}
+                payload = datos_firma.copy()
+                payload["respaldos_peers"] = respaldos_peers
+                payload["llave"] = self.llave_publica
+                payload["firma"] = self._firmar_mensaje(datos_firma)
                 self.node.publish("blog:actividad", json.dumps(payload).encode())
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
@@ -413,11 +493,51 @@ class NetworkManager(QObject):
         threading.Thread(target=_enviar, daemon=True).start()
 
     def _al_recibir_notificacion_coleccion(self, peer_id, value):
+        # Verificar firma de la colección
+        if "llave" in value and "firma" in value:
+            try:
+                datos_firma = {
+                    "id": value["id"], "titulo": value["titulo"],
+                    "descripcion": value.get("descripcion", ""),
+                    "articulos": value.get("articulos", []),
+                    "autor": value["autor"]
+                }
+                vk = nacl.signing.VerifyKey(value["llave"], encoder=nacl.encoding.HexEncoder)
+                vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
+            except Exception:
+                print(f"⚠️ Firma inválida en colección de {peer_id[:8]}. Ignorada.")
+                return
+        else:
+            print(f"⚠️ Colección sin firma de {peer_id[:8]}. Ignorada.")
+            return
         self.nuevo_articulo_recibido.emit({"is_collection_notification": True, "data": value})
 
     def _al_recibir_tag_revoked(self, peer_id, value):
         articulo_id = value.get("id")
         nombre_a_quitar = value.get("nombre_a_quitar")
+        if not articulo_id or not nombre_a_quitar:
+            return
+        # Verificar firma
+        if "llave" not in value or "firma" not in value:
+            print(f"⚠️ Revocación sin firma de {peer_id[:8]}. Ignorada.")
+            return
+        try:
+            datos_firma = {"id": articulo_id, "nombre_a_quitar": nombre_a_quitar, "peer_firmante": value.get("peer_firmante", "")}
+            vk = nacl.signing.VerifyKey(value["llave"], encoder=nacl.encoding.HexEncoder)
+            vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
+        except Exception:
+            print(f"⚠️ Firma inválida en revocación de {peer_id[:8]}. Ignorada.")
+            return
+        # Verificar que el firmante sea el dueño del nombre que se quiere quitar
+        peer_firmante = value.get("peer_firmante", "")
+        nombre_firmante = ""
+        if self.datos_db:
+            perfil = self.datos_db.get("perfiles_autores", {}).get(peer_firmante, {})
+            nombre_firmante = perfil.get("nombre", "").strip().lower()
+        # Si no tenemos el perfil, confiamos en la firma (el peer_id está en el mensaje firmado)
+        if nombre_firmante and nombre_firmante != nombre_a_quitar.strip().lower():
+            print(f"⚠️ {peer_id[:8]} intentó quitar una etiqueta ajena. Ignorada.")
+            return
         if articulo_id and nombre_a_quitar:
             if articulo_id not in self.tags_revocadas:
                 self.tags_revocadas[articulo_id] = []
@@ -432,7 +552,16 @@ class NetworkManager(QObject):
             if msg.get("tipo") == "like":
                 self.like_recibido.emit(msg)
             elif msg.get("tipo") == "backup":
-                self.nuevo_articulo_recibido.emit({"id": msg["id"], "is_ping": True, "peer": msg["peer"], "tipo": "save", "respaldos_peers": msg.get("respaldos_peers", [])})
+                if "llave" in msg and "firma" in msg:
+                    try:
+                        datos_firma = {"id": msg["id"], "peer": msg["peer"], "tipo": "backup"}
+                        vk = nacl.signing.VerifyKey(msg["llave"], encoder=nacl.encoding.HexEncoder)
+                        vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(msg["firma"]))
+                        self.nuevo_articulo_recibido.emit({"id": msg["id"], "is_ping": True, "peer": msg["peer"], "tipo": "save", "respaldos_peers": msg.get("respaldos_peers", [])})
+                    except Exception:
+                        print(f"⚠️ Firma inválida en backup de {peer_id[:8]}. Ignorado.")
+                else:
+                    print(f"⚠️ Backup sin firma de {peer_id[:8]}. Ignorado.")
             elif msg.get("tipo") == "remove_backup":
                 self.nuevo_articulo_recibido.emit({"id": msg["id"], "is_ping": True, "peer": msg["peer"], "tipo": "remove"})
         except Exception:
@@ -441,7 +570,10 @@ class NetworkManager(QObject):
     def publicar_follow_ping(self, autor_id, nombre_seguidor):
         def _enviar():
             try:
-                payload = {"nombre": nombre_seguidor, "tipo": "seguir"}
+                datos_firma = {"peer": self.local_id, "nombre": nombre_seguidor, "tipo": "seguir"}
+                payload = datos_firma.copy()
+                payload["llave"] = self.llave_publica
+                payload["firma"] = self._firmar_mensaje(datos_firma)
                 self.node.send_json(autor_id, "follow_ping", payload)
             except Exception: pass
         threading.Thread(target=_enviar, daemon=True).start()
@@ -449,9 +581,18 @@ class NetworkManager(QObject):
     def enviar_tag_revoked(self, articulo_id, nombre_a_quitar):
         def _enviar():
             try:
-                payload = {"id": articulo_id, "nombre_a_quitar": nombre_a_quitar}
+                # Incluir el nombre del firmante para que solo pueda quitarse a sí mismo
+                nombre_firmante = self.datos_db["config"].get("nombre_usuario", "").strip() if self.datos_db else ""
+                if nombre_firmante.lower() != nombre_a_quitar.strip().lower():
+                    print("⚠️ No puedes revocar una etiqueta que no es tuya.")
+                    return
+                datos_firma = {"id": articulo_id, "nombre_a_quitar": nombre_a_quitar, "peer_firmante": self.local_id}
+                payload = datos_firma.copy()
+                payload["llave"] = self.llave_publica
+                payload["firma"] = self._firmar_mensaje(datos_firma)
                 self.node.broadcast_json("tag_revoked", payload)
-            except Exception: pass
+            except Exception as e:
+                print(f"Error enviando revocación: {e}")
         threading.Thread(target=_enviar, daemon=True).start()
 
     def sincronizar_red(self):
