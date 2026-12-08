@@ -1050,6 +1050,34 @@ class BlogNetWindow(QMainWindow):
             self.datos_db["config"]["ultimo_post_ts"] = time.time()
             if self.db: self.db.guardar_kv("ultimo_post_ts", self.datos_db["config"]["ultimo_post_ts"])
 
+        # Firmar el artículo COMPLETO (con contenido) y copiar la firma al anuncio ligero
+        datos_firma = {
+            "id": articulo_id, "titulo": titulo, "autor": self.network.local_id,
+            "etiquetas": lista_etiquetas, "tematica": categoria, "idioma": idioma_publicar,
+            "contenido_html": html_content
+        }
+        firma = self.network._firmar_mensaje(datos_firma)
+        llave = self.network.llave_publica
+        
+        art_completo["llave"] = llave
+        art_completo["firma"] = firma
+        anuncio["llave"] = llave
+        anuncio["firma"] = firma
+
+        # Firmar el artículo COMPLETO (con contenido) y copiar la firma al anuncio ligero
+        datos_firma = {
+            "id": articulo_id, "titulo": titulo, "autor": self.network.local_id,
+            "etiquetas": lista_etiquetas, "tematica": categoria, "idioma": idioma_publicar,
+            "contenido_html": html_content
+        }
+        firma = self.network._firmar_mensaje(datos_firma)
+        llave = self.network.llave_publica
+        
+        art_completo["llave"] = llave
+        art_completo["firma"] = firma
+        anuncio["llave"] = llave
+        anuncio["firma"] = firma
+
         # NUEVO: Si es una edición, enviamos el TEXTO COMPLETO. Si es nuevo, el anuncio ligero.
         if es_edicion:
             art_completo["is_update"] = True
@@ -2074,6 +2102,24 @@ class BlogNetWindow(QMainWindow):
         # 2.5 Notificaciones de etiquetas (NUEVO: Evita el KeyError)
         if art.get("is_tag_notification"):
             return
+        # 2.6 Notificaciones de colecciones
+        if art.get("is_collection_notification"):
+            data = art["data"]
+            notif = {
+                "tipo": "coleccion",
+                "articulo_id": data.get("articulo_id"),
+                "titulo": f"📚 Te incluyeron en la colección: {data.get('coleccion_titulo', '')} - Artículo: {data.get('titulo', '')}",
+                "autor": data.get("autor"),
+                "autor_nombre": data.get("autor_nombre", "Desconocido")
+            }
+            if "notificaciones_etiquetas" not in self.datos_db["config"]:
+                self.datos_db["config"]["notificaciones_etiquetas"] = []
+            self.datos_db["config"]["notificaciones_etiquetas"].append(notif)
+            if self.db:
+                self.db.guardar_kv("notificaciones_etiquetas", self.datos_db["config"]["notificaciones_etiquetas"])
+            self._refrescar_notificaciones()
+            self.tabs.setTabText(5, self._t("Avisos (¡Nuevo!)"))
+            return
         if art.get("is_follow_ping"):
             msg = f"👤 {art.get('nombre')} {self._t('te ha empezado a')} {self._t(art.get('tipo', 'seguir'))}"
             notif = {"tipo": "seguidor", "titulo": msg}
@@ -2439,6 +2485,10 @@ class BlogNetWindow(QMainWindow):
         layout.addWidget(QLabel(self._t("Selecciona los artículos (Ctrl para varios):")))
         lista = QListWidget()
         lista.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+        lista.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        lista.setDragEnabled(True)
+        lista.setAcceptDrops(True)
+        lista.setDropIndicatorShown(True)
         
         for aid, art in todos_los_articulos.items():
             item = QListWidgetItem(f"{art.get('titulo', self._t('Sin título'))} ({self._t('de')} {art.get('autor_nombre', self._t('Desconocido'))})")
@@ -2452,7 +2502,11 @@ class BlogNetWindow(QMainWindow):
             if not titulo:
                 QMessageBox.warning(dialog, self._t("Error"), self._t("El título es obligatorio."))
                 return
-            seleccionados = [item.data(Qt.ItemDataRole.UserRole) for item in lista.selectedItems()]
+            seleccionados = []
+            for i in range(lista.count()):
+                item = lista.item(i)
+                if item.isSelected():
+                    seleccionados.append(item.data(Qt.ItemDataRole.UserRole))
             if not seleccionados:
                 QMessageBox.warning(dialog, self._t("Error"), self._t("Selecciona al menos un artículo."))
                 return
@@ -2470,6 +2524,20 @@ class BlogNetWindow(QMainWindow):
                 self.db.conn.commit()
             
             self.network.publicar_coleccion(col)
+            
+            # Notificar a los autores originales de los artículos incluidos
+            for aid in seleccionados:
+                art_orig = self.datos_db["mis_articulos"].get(aid) or self.datos_db["articulos_guardados"].get(aid) or next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == aid), None)
+                if art_orig and art_orig.get("autor") and art_orig["autor"] != self.network.local_id:
+                    notif = {
+                        "articulo_id": aid,
+                        "titulo": art_orig.get("titulo", ""),
+                        "coleccion_titulo": titulo,
+                        "autor": self.network.local_id,
+                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo")
+                    }
+                    self.network.enviar_notificacion_coleccion(art_orig["autor"], notif)
+            
             self._cargar_datos_en_ui()
             dialog.accept()
             QMessageBox.information(self, self._t("Éxito"), self._t("Colección creada y publicada."))
@@ -2506,17 +2574,30 @@ class BlogNetWindow(QMainWindow):
         layout.addWidget(QLabel(self._t("Selecciona los artículos (Ctrl para varios):")))
         lista = QListWidget()
         lista.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+        lista.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        lista.setDragEnabled(True)
+        lista.setAcceptDrops(True)
+        lista.setDropIndicatorShown(True)
 
         todos_los_articulos = {}
         for aid, art in self.datos_db["mis_articulos"].items(): todos_los_articulos[aid] = art
         for aid, art in self.datos_db["articulos_guardados"].items(): todos_los_articulos[aid] = art
 
-        for aid, art in todos_los_articulos.items():
-            item = QListWidgetItem(f"{art.get('titulo', self._t('Sin título'))} ({self._t('de')} {art.get('autor_nombre', self._t('Desconocido'))})")
-            item.setData(Qt.ItemDataRole.UserRole, aid)
-            lista.addItem(item)
-            if aid in col.get("articulos", []):
+        # Primero añadir los artículos en el orden de la colección
+        for aid in col.get("articulos", []):
+            if aid in todos_los_articulos:
+                art = todos_los_articulos[aid]
+                item = QListWidgetItem(f"{art.get('titulo', self._t('Sin título'))} ({self._t('de')} {art.get('autor_nombre', self._t('Desconocido'))})")
+                item.setData(Qt.ItemDataRole.UserRole, aid)
                 item.setSelected(True)
+                lista.addItem(item)
+        
+        # Luego añadir los que no están en la colección
+        for aid, art in todos_los_articulos.items():
+            if aid not in col.get("articulos", []):
+                item = QListWidgetItem(f"{art.get('titulo', self._t('Sin título'))} ({self._t('de')} {art.get('autor_nombre', self._t('Desconocido'))})")
+                item.setData(Qt.ItemDataRole.UserRole, aid)
+                lista.addItem(item)
 
         layout.addWidget(lista)
 
@@ -2525,7 +2606,11 @@ class BlogNetWindow(QMainWindow):
             if not titulo:
                 QMessageBox.warning(dialog, self._t("Error"), self._t("El título es obligatorio."))
                 return
-            seleccionados = [item.data(Qt.ItemDataRole.UserRole) for item in lista.selectedItems()]
+            seleccionados = []
+            for i in range(lista.count()):
+                item = lista.item(i)
+                if item.isSelected():
+                    seleccionados.append(item.data(Qt.ItemDataRole.UserRole))
             if not seleccionados:
                 QMessageBox.warning(dialog, self._t("Error"), self._t("Selecciona al menos un artículo."))
                 return
@@ -2539,6 +2624,23 @@ class BlogNetWindow(QMainWindow):
                 self.db.conn.commit()
 
             self.network.publicar_coleccion(col)
+            
+            # Notificar a los autores originales (solo a los nuevos que no estaban antes)
+            articulos_anteriores = set(col.get("articulos", []))
+            for aid in seleccionados:
+                if aid in articulos_anteriores:
+                    continue # Ya estaba en la colección, no notificar de nuevo
+                art_orig = self.datos_db["mis_articulos"].get(aid) or self.datos_db["articulos_guardados"].get(aid) or next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == aid), None)
+                if art_orig and art_orig.get("autor") and art_orig["autor"] != self.network.local_id:
+                    notif = {
+                        "articulo_id": aid,
+                        "titulo": art_orig.get("titulo", ""),
+                        "coleccion_titulo": titulo,
+                        "autor": self.network.local_id,
+                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo")
+                    }
+                    self.network.enviar_notificacion_coleccion(art_orig["autor"], notif)
+            
             self._cargar_datos_en_ui()
             dialog.accept()
             QMessageBox.information(self, self._t("Éxito"), self._t("Colección actualizada."))
