@@ -185,13 +185,14 @@ class NetworkManager(QObject):
                         "nombre": anuncio.get("nombre", ""),
                         "descripcion": anuncio.get("descripcion", ""),
                         "horario": anuncio.get("horario", ""),
-                        "utc_offset": anuncio.get("utc_offset", 0.0)
+                        "utc_offset": anuncio.get("utc_offset", 0.0),
+                        "llave_publica": anuncio.get("llave") # <-- NUEVO
                     }
                     self.nuevo_articulo_recibido.emit({"is_profile_update": True, "data": anuncio})
                 return
                 
             if anuncio.get("is_delete"):
-                # Verificar firma de la lápida
+                # 1. Verificar firma criptográfica
                 if "llave" not in anuncio or "firma" not in anuncio:
                     print(f"⚠️ Lápida sin firma de {peer_id[:8]}. Ignorada.")
                     return
@@ -202,19 +203,21 @@ class NetworkManager(QObject):
                 except Exception:
                     print(f"⚠️ Firma inválida en lápida de {peer_id[:8]}. Ignorada.")
                     return
-                # Verificar que quien firma la lápida es el autor del artículo
-                es_autor = False
+                
+                # 2. Si tenemos el artículo localmente, verificar que el autor coincida
+                art = None
                 if self.datos_db:
                     art = self.datos_db.get("mis_articulos", {}).get(anuncio["id"])
                     if not art:
                         art = self.datos_db.get("articulos_guardados", {}).get(anuncio["id"])
                     if not art:
                         art = next((a for a in self.datos_db.get("articulos_descubiertos", []) if a["id"] == anuncio["id"]), None)
-                    if art and art.get("autor") == anuncio["autor"]:
-                        es_autor = True
-                if not es_autor:
-                    print(f"⚠️ Lápida de {peer_id[:8]} para artículo ajeno. Ignorada.")
+                
+                if art and art.get("autor") != anuncio["autor"]:
+                    print(f"⚠️ Lápida de {peer_id[:8]} para artículo ajeno (autor no coincide). Ignorada.")
                     return
+                
+                # 3. Si no tenemos el artículo, confiamos en la firma y aceptamos la lápida
                 self.articulo_borrado.emit(anuncio["id"])
             else:
                 # --- NUEVO: Verificar firma si el artículo la tiene ---
