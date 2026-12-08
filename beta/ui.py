@@ -213,6 +213,7 @@ class BlogNetWindow(QMainWindow):
             self.network.articulo_completo_recibido.connect(self.mostrar_articulo_completo)
             self.network.like_recibido.connect(self.actualizar_like_en_vivo)
             self.network.articulo_borrado.connect(self._limpiar_articulo_borrado)
+            self.network.respaldo_recibido.connect(self._guardar_respaldo_silencioso)
 
         self._conectar_botones()
         self.tabs.currentChanged.connect(self._al_cambiar_pestana)
@@ -1732,6 +1733,18 @@ class BlogNetWindow(QMainWindow):
         
         QMessageBox.information(self, self._t("Guardado"), self._t("Artículo añadido a tu lista de guardados.\nAhora ayudas a mantenerlo en la red."))
 
+    def _guardar_respaldo_silencioso(self, art):
+        aid = art["id"]
+        if aid in self.datos_db["articulos_guardados"]:
+            return
+        self.datos_db["articulos_guardados"][aid] = art
+        if self.db:
+            self.db.guardar_articulo_guardado(art)
+        self._poblar_listas_laterales()
+        self._actualizar_barra_espacio()
+        self.lbl_titulo_lectura.setText(f"📥 Descargando: {art.get('titulo', '')}")
+        self.actualizar_paginacion()
+
     def _borrar_articulo_guardado(self):
         item_sel = self.lista_guardados_ui.currentItem()
         if not item_sel:
@@ -1902,6 +1915,10 @@ class BlogNetWindow(QMainWindow):
             self.datos_db["config"]["autores_seguidos"].append(autor_id)
             if self.db: 
                 self.db.guardar_kv("autores_seguidos", self.datos_db["config"]["autores_seguidos"])
+        
+        # Asegurar que el perfil del autor esté en la lista (aunque sea con nombre desconocido)
+        if autor_id not in self.datos_db["perfiles_autores"]:
+            self.datos_db["perfiles_autores"][autor_id] = {"nombre": self._t("Cargando...")}
 
         # 3. Guardar en Autores Respaldados y pedir artículos
         if respaldar:
@@ -1914,10 +1931,23 @@ class BlogNetWindow(QMainWindow):
                     self.db.guardar_kv("autores_respaldados", self.datos_db["config"]["autores_respaldados"])
                 QMessageBox.information(self, self._t("Respaldando"), self._t("Has empezado a respaldar a este autor.\nSus artículos se descargarán automáticamente."))
             
-            # Pedir TODOS los artículos de este autor a la red
+            # Pedir los artículos que ya conocemos (silenciosamente)
             for art in self.datos_db["articulos_descubiertos"]:
                 if art.get("autor") == autor_id and art["id"] not in self.datos_db["articulos_guardados"]:
-                    self.network.pedir_articulo(art["id"], autor_id)
+                    self.network.pedir_articulo(art["id"], autor_id, es_respaldo=True)
+            
+            # Solicitar el catálogo completo al autor para descubrir artículos nuevos
+            try:
+                self.network.node.send_json(autor_id, "sync_request", {
+                    "lapidas": [], "is_reply": False, "tags_revocadas": self.network.tags_revocadas
+                })
+            except Exception:
+                pass
+            
+            # Mostrar estado visual en "Leyendo"
+            nombre_autor = self.datos_db["perfiles_autores"].get(autor_id, {}).get("nombre", "autor")
+            self.lbl_titulo_lectura.setText(f"📥 Descargando artículos de {nombre_autor}...")
+            self.tabs.setCurrentWidget(self.tab_leyendo)
 
         # 4. Avisar a la red (follow_ping)
         tipo = "respaldar" if respaldar else "seguir"

@@ -15,6 +15,7 @@ class NetworkManager(QObject):
     articulo_completo_recibido = pyqtSignal(dict)
     like_recibido = pyqtSignal(dict)
     articulo_borrado = pyqtSignal(str)
+    respaldo_recibido = pyqtSignal(dict)
 
     def __init__(self, data_dir="./blog_state", datos_db=None):
         super().__init__()
@@ -157,7 +158,7 @@ class NetworkManager(QObject):
                 if self.datos_db and art.get("autor") in self.datos_db["config"].get("autores_respaldados", []):
                     ya_guardado = art["id"] in self.datos_db.get("articulos_guardados", {})
                     if not ya_guardado:
-                        self.pedir_articulo(art["id"], art["autor"])
+                        self.pedir_articulo(art["id"], art["autor"], es_respaldo=True)
                 
             if self.datos_db:
                 for art in list(self.datos_db.get("articulos_descubiertos", [])):
@@ -288,26 +289,25 @@ class NetworkManager(QObject):
             }
             art_a_enviar["llave"] = self.llave_publica
             art_a_enviar["firma"] = self._firmar_mensaje(datos_firma)
+            art_a_enviar["es_respaldo"] = value.get("es_respaldo", False)
             
             try:
                 self.node.send_json(peer_id, "article_content", art_a_enviar)
             except Exception as e:
                 print(f"Error enviando artículo: {e}")
 
-    def pedir_articulo(self, articulo_id, autor_id):
+    def pedir_articulo(self, articulo_id, autor_id, es_respaldo=False):
         def _pedir():
             try:
-                # 1. Intentar directo con el autor
+                msg = {"id": articulo_id, "target": autor_id, "es_respaldo": es_respaldo}
                 if autor_id:
-                    self.node.send_json(autor_id, "get_article", {"id": articulo_id, "target": autor_id})
-                # 2. Al mismo tiempo, gritar a TODA la red (por si el autor está offline pero hay respaldos)
-                self.node.broadcast_json("get_article", {"id": articulo_id})
+                    self.node.send_json(autor_id, "get_article", msg)
+                self.node.broadcast_json("get_article", msg)
             except Exception as e:
                 print(f"Error pidiendo artículo: {e}")
         threading.Thread(target=_pedir, daemon=True).start()
 
     def _al_recibir_contenido(self, peer_id, value):
-        # --- NUEVO: Verificar firma del contenido completo ---
         if "llave" in value and "firma" in value:
             try:
                 datos_firma = {
@@ -320,7 +320,10 @@ class NetworkManager(QObject):
             except Exception as e:
                 print(f"⚠️ Firma inválida en contenido de {peer_id[:8]}. Artículo rechazado.")
                 return
-        self.articulo_completo_recibido.emit(value)
+        if value.get("es_respaldo"):
+            self.respaldo_recibido.emit(value)
+        else:
+            self.articulo_completo_recibido.emit(value)
 
     def enviar_like(self, articulo_id, autor_id):
         def _enviar():
