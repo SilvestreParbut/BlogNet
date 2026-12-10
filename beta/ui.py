@@ -268,21 +268,8 @@ class BlogNetWindow(QMainWindow):
         return TRADUCCIONES.get(self.idioma_actual, {}).get(texto, texto)
 
     def _aplicar_estilo(self):
-        # Actualizar el tamaño de fuente del editor de redacción si existe
-        if hasattr(self, 'texto_redactar'):
-            doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
-            self.texto_redactar.document().setDefaultFont(doc_font)
-            self.texto_redactar.setFont(doc_font)
-            
-            # Forzar el tamaño en todo el texto que ya esté escrito
-            cursor = self.texto_redactar.textCursor()
-            fmt = QTextCharFormat()
-            fmt.setFontPointSize(self.tamano_fuente_lectura)
-            cursor.select(QTextCursor.SelectionType.Document)
-            cursor.mergeCharFormat(fmt)
-            
-            # Asegurar que el texto que se escriba a continuación también tenga el tamaño
-            self.texto_redactar.mergeCurrentCharFormat(fmt)
+        # Actualizar el tamaño de fuente del editor de redacción
+        self._forzar_tamano_redactar()
         if self.is_dark_mode:
             self.setStyleSheet(f"""
                 QMainWindow, QWidget {{ background-color: #121212; color: #e0e0e0; }}
@@ -847,7 +834,6 @@ class BlogNetWindow(QMainWindow):
         self.btn_respaldar = QPushButton(self._t("Seguir y Respaldar"))
         self.btn_ver_autor = QPushButton(self._t("Ver autor"))
         self.btn_responder = QPushButton(self._t("↩️ Responder"))
-        self.btn_responder.setStyleSheet("background-color: #005a9e; color: white; font-weight: bold;")
         self.btn_responder.clicked.connect(self._preparar_respuesta)
         self.btn_quitar_etiqueta = QPushButton(self._t("Quitarme la etiqueta"))
         self.btn_quitar_etiqueta.setStyleSheet("background-color: #d9534f; color: white; font-weight: bold;")
@@ -911,6 +897,26 @@ class BlogNetWindow(QMainWindow):
         self._aplicar_estilo()
         if self.articulo_actual:
             self.mostrar_articulo_completo(self.articulo_actual)
+
+    def _forzar_tamano_redactar(self):
+        if not hasattr(self, 'texto_redactar'): return
+        
+        # 1. Establecer fuente por defecto del documento
+        doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
+        self.texto_redactar.document().setDefaultFont(doc_font)
+        self.texto_redactar.setFont(doc_font)
+        
+        # 2. Aplicar formato a TODO el texto existente (sobreescribe los estilos del HTML)
+        cursor = self.texto_redactar.textCursor()
+        fmt = QTextCharFormat()
+        fmt.setFontPointSize(self.tamano_fuente_lectura)
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.mergeCharFormat(fmt)
+        
+        # 3. Establecer el formato para el texto nuevo que se escriba
+        cursor.clearSelection()
+        self.texto_redactar.setTextCursor(cursor)
+        self.texto_redactar.mergeCurrentCharFormat(fmt)
 
     def _registrar_lectura_completada(self):
         if not self.articulo_en_lectura:
@@ -1031,71 +1037,92 @@ class BlogNetWindow(QMainWindow):
 
     def _construir_tab_redactar(self):
         layout_principal = QHBoxLayout(self.tab_redactar)
-        layout_principal.setContentsMargins(0, 0, 0, 0)
-        
-        contenedor = QWidget()
-        layout = QVBoxLayout(contenedor)
-        layout.setContentsMargins(20, 10, 20, 10)
-        layout.setSpacing(10)
+        layout_principal.setContentsMargins(20, 20, 20, 20)
 
-        # Formulario de metadatos
-        form_layout = QGridLayout()
-        
-        form_layout.addWidget(QLabel(self._t("Título:")), 0, 0)
+        # --- PANEL IZQUIERDO (Formulario y Botones) ---
+        panel_izq = QWidget()
+        panel_izq.setFixedWidth(280) # Ancho fijo para el panel de metadatos
+        layout_izq = QVBoxLayout(panel_izq)
+        layout_izq.setContentsMargins(0, 0, 15, 0)
+        layout_izq.setSpacing(10)
+
+        layout_izq.addWidget(QLabel(self._t("Título:")))
         self.entrada_titulo_ui = QLineEdit()
-        form_layout.addWidget(self.entrada_titulo_ui, 0, 1)
+        layout_izq.addWidget(self.entrada_titulo_ui)
 
-        form_layout.addWidget(QLabel(self._t("Etiquetas:")), 1, 0)
+        layout_izq.addWidget(QLabel(self._t("Etiquetas:")))
         self.entrada_etiquetas_ui = QLineEdit()
-        form_layout.addWidget(self.entrada_etiquetas_ui, 1, 1)
+        layout_izq.addWidget(self.entrada_etiquetas_ui)
 
-        form_layout.addWidget(QLabel(self._t("Categoría:")), 2, 0)
+        layout_izq.addWidget(QLabel(self._t("Categoría:")))
         self.combo_categoria_redactar = QComboBox()
         self.combo_categoria_redactar.addItems([self._t(t) for t in TEMATICAS])
-        form_layout.addWidget(self.combo_categoria_redactar, 2, 1)
+        layout_izq.addWidget(self.combo_categoria_redactar)
 
-        form_layout.addWidget(QLabel(self._t("Idioma del artículo:")), 3, 0)
+        layout_izq.addWidget(QLabel(self._t("Idioma del artículo:")))
         self.combo_idioma_publicar = QComboBox()
         self.combo_idioma_publicar.addItems([self._t("Automático")] + [self._t(i) for i in IDIOMAS])
-        
         idioma_defecto = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
         idx = self.combo_idioma_publicar.findText(idioma_defecto)
         if idx >= 0: self.combo_idioma_publicar.setCurrentIndex(idx)
-        
-        form_layout.addWidget(self.combo_idioma_publicar, 3, 1)
+        layout_izq.addWidget(self.combo_idioma_publicar)
 
-        # NUEVO: Campo para Serie
-        form_layout.addWidget(QLabel(self._t("Serie (opcional):")), 4, 0)
+        layout_izq.addWidget(QLabel(self._t("Serie (opcional):")))
         self.entrada_serie_ui = QLineEdit()
         self.entrada_serie_ui.setPlaceholderText(self._t("Ej: Mi viaje por Asia"))
-        form_layout.addWidget(self.entrada_serie_ui, 4, 1)
+        layout_izq.addWidget(self.entrada_serie_ui)
+
+        layout_izq.addStretch() # Empuja los botones hacia abajo
+
+        # Botones de acción en la parte inferior del panel izquierdo
+        self.btn_cargar_borrador = QPushButton(self._t("Cargar Borrador"))
+        self.btn_cargar_borrador.clicked.connect(self._cargar_borrador)
+        layout_izq.addWidget(self.btn_cargar_borrador)
+
+        self.btn_guardar_borrador = QPushButton(self._t("Guardar Borrador"))
+        self.btn_guardar_borrador.clicked.connect(self._guardar_borrador)
+        layout_izq.addWidget(self.btn_guardar_borrador)
         
-        layout.addLayout(form_layout)
+        self.btn_publicar = QPushButton(self._t("Publicar artículo"))
+        self.btn_publicar.setStyleSheet("background-color: #005a9e; color: white; font-weight: bold; padding: 10px; border-radius: 4px;")
+        self.btn_publicar.clicked.connect(self._publicar_articulo_ui)
+        layout_izq.addWidget(self.btn_publicar)
 
-        # EL EDITOR (Se crea ANTES de la barra)
-        self.texto_redactar = QTextEdit()
-        self.texto_redactar.setObjectName("editorRedactar")
-        doc_font = self.texto_lectura.document().defaultFont()
-        self.texto_redactar.document().setDefaultFont(doc_font)
-        self.texto_redactar.setFont(doc_font)
-        self.texto_redactar.setAcceptRichText(True)
-        self.texto_redactar.setViewportMargins(100, 10, 100, 10) 
+        layout_principal.addWidget(panel_izq)
 
-        # Barra de herramientas manual
+        # --- PANEL DERECHO (Editor y Barra de Herramientas) ---
+        panel_der = QWidget()
+        layout_der = QVBoxLayout(panel_der)
+        layout_der.setContentsMargins(0, 0, 0, 0)
+
+        # Barra de herramientas
         toolbar_layout = QHBoxLayout()
         toolbar_layout.setSpacing(5)
-        self.botones_toolbar = [] # <-- NUEVO
+        self.botones_toolbar = []
 
         def crear_btn(icono_qta, tooltip, funcion):
             btn = QPushButton()
             btn.setIcon(qta.icon(icono_qta, color='black' if not self.is_dark_mode else 'white'))
             btn.setToolTip(tooltip)
             btn.setFixedSize(32, 32)
-            btn.setProperty("qta_icon", icono_qta) # <-- NUEVO
+            btn.setProperty("qta_icon", icono_qta)
             btn.clicked.connect(funcion)
-            self.botones_toolbar.append(btn) # <-- NUEVO
+            self.botones_toolbar.append(btn)
             return btn
 
+        toolbar_layout.addWidget(crear_btn('fa5s.undo', self._t("Deshacer"), self.texto_redactar_undo_hack if hasattr(self, 'texto_redactar_undo_hack') else lambda: None))
+        # Nota: Como texto_redactar aún no existe, usamos un pequeño truco temporal para la barra
+        # Se corregirá en la siguiente línea al crear el editor.
+        
+        # EL EDITOR
+        self.texto_redactar = QTextEdit()
+        self.texto_redactar.setAcceptRichText(True)
+        self.texto_redactar.setViewportMargins(20, 10, 20, 10) # Márgenes más ajustados
+        doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
+        self.texto_redactar.document().setDefaultFont(doc_font)
+        self.texto_redactar.setFont(doc_font)
+
+        # Ahora que el editor existe, conectamos los botones de la barra correctamente
         toolbar_layout.addWidget(crear_btn('fa5s.undo', self._t("Deshacer"), self.texto_redactar.undo))
         toolbar_layout.addWidget(crear_btn('fa5s.redo', self._t("Rehacer"), self.texto_redactar.redo))
         toolbar_layout.addSpacing(10)
@@ -1124,27 +1151,10 @@ class BlogNetWindow(QMainWindow):
         
         toolbar_layout.addStretch()
         
-        layout.addLayout(toolbar_layout)
-        layout.addWidget(self.texto_redactar)
+        layout_der.addLayout(toolbar_layout)
+        layout_der.addWidget(self.texto_redactar)
 
-        bottom_layout = QHBoxLayout()
-        bottom_layout.addStretch()
-        
-        self.btn_cargar_borrador = QPushButton(self._t("Cargar Borrador"))
-        self.btn_cargar_borrador.clicked.connect(self._cargar_borrador)
-        self.btn_guardar_borrador = QPushButton(self._t("Guardar Borrador"))
-        self.btn_guardar_borrador.clicked.connect(self._guardar_borrador)
-        self.btn_publicar = QPushButton(self._t("Publicar artículo"))
-        self.btn_publicar.clicked.connect(self._publicar_articulo_ui)
-        
-        bottom_layout.addWidget(self.btn_cargar_borrador)
-        bottom_layout.addWidget(self.btn_guardar_borrador)
-        bottom_layout.addWidget(self.btn_publicar)
-        layout.addLayout(bottom_layout)
-
-        layout_principal.addStretch(1)
-        layout_principal.addWidget(contenedor, stretch=8)
-        layout_principal.addStretch(1)
+        layout_principal.addWidget(panel_der, stretch=1)
 
     def _crear_toolbar(self):
         toolbar = QToolBar("Formato de Texto")
@@ -1289,6 +1299,7 @@ class BlogNetWindow(QMainWindow):
             self.combo_categoria_redactar.setCurrentText(borrador["tematica"])
             self.texto_redactar.setHtml(borrador["html"])
             dialog.close()
+            self._forzar_tamano_redactar()
             
         dialog.itemDoubleClicked.connect(cargar_seleccionado)
         dialog.show()
@@ -1516,6 +1527,7 @@ class BlogNetWindow(QMainWindow):
         self.entrada_etiquetas_ui.setText(self.articulo_actual.get("autor_nombre", ""))
         self.texto_redactar.clear()
         self.btn_publicar.setText(self._t("Publicar respuesta"))
+        self._forzar_tamano_redactar()
 
     def _construir_tab_mi_espacio(self):
         layout_principal = QHBoxLayout(self.tab_mi_espacio)
@@ -1712,7 +1724,8 @@ class BlogNetWindow(QMainWindow):
             self.texto_redactar.setHtml(contenido["html"])
         else:
             self.texto_redactar.setPlainText(contenido.get("texto", ""))
-            
+        self._forzar_tamano_redactar()            
+
         self.tabs.setCurrentWidget(self.tab_redactar)
         self.btn_publicar.setText(self._t("Guardar cambios"))
 
