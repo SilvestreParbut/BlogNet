@@ -2,7 +2,7 @@ from PyQt6.QtWidgets import (QMainWindow, QTabWidget, QWidget, QVBoxLayout,
                              QHBoxLayout, QLabel, QPushButton, QLineEdit, 
                              QComboBox, QListWidget, QTextEdit, QSplitter, 
                              QScrollArea, QFrame, QListWidgetItem, QGridLayout, 
-                             QFileDialog, QMessageBox, QToolBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QToolButton, QProgressBar, QDialog, QInputDialog)
+                             QFileDialog, QMessageBox, QToolBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QToolButton, QProgressBar, QDialog, QInputDialog, QCheckBox)
 from PyQt6.QtCore import Qt, pyqtSignal, QSize
 from PyQt6.QtGui import QFont, QTextCursor, QTextCharFormat, QTextBlockFormat, QImage, QTextImageFormat, QPixmap, QAction, QIcon
 from config import TEMATICAS, IDIOMAS, MAPEO_IDIOMAS
@@ -91,7 +91,9 @@ class ArticleCard(QFrame):
         texto_meta = f"{self._t('Categoría:')} {cat_traducida}"
         if etiquetas:
             texto_meta += f"   |   {self._t('Etiquetas:')} {etiquetas}"
+        lecturas = len(art.get("lecturas", []))
         texto_meta += f"   |   ★ {likes}   🖫 {respaldos} {self._t('respaldos')}"
+        texto_meta += f"   |   📖 {lecturas} {self._t('lecturas')}"
         # NUEVO: Añadir contador de respuestas si tiene
         if respuestas_count > 0:
             texto_meta += f"   |   💬 {respuestas_count} {self._t('respuestas')}"
@@ -159,6 +161,12 @@ class BlogNetWindow(QMainWindow):
         self.editando_id = None
         self.coleccion_actual = None
         self.respondiendo_a = None
+        # Temporizador para medir el tiempo de lectura
+        from PyQt6.QtCore import QTimer
+        self.timer_lectura = QTimer(self)
+        self.timer_lectura.setSingleShot(True)
+        self.timer_lectura.timeout.connect(self._registrar_lectura_completada)
+        self.articulo_en_lectura = None
         self.indice_coleccion = 0
         # Timer para restaurar el título de "Leyendo" después de una descarga masiva
         from PyQt6.QtCore import QTimer
@@ -229,6 +237,7 @@ class BlogNetWindow(QMainWindow):
             self.network.articulo_completo_recibido.connect(self.mostrar_articulo_completo)
             self.network.like_recibido.connect(self.actualizar_like_en_vivo)
             self.network.articulo_borrado.connect(self._limpiar_articulo_borrado)
+            self.network.lectura_recibida.connect(self.actualizar_lectura_en_vivo)
             self.network.respaldo_recibido.connect(self._guardar_respaldo_silencioso)
 
         self._conectar_botones()
@@ -259,6 +268,21 @@ class BlogNetWindow(QMainWindow):
         return TRADUCCIONES.get(self.idioma_actual, {}).get(texto, texto)
 
     def _aplicar_estilo(self):
+        # Actualizar el tamaño de fuente del editor de redacción si existe
+        if hasattr(self, 'texto_redactar'):
+            doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
+            self.texto_redactar.document().setDefaultFont(doc_font)
+            self.texto_redactar.setFont(doc_font)
+            
+            # Forzar el tamaño en todo el texto que ya esté escrito
+            cursor = self.texto_redactar.textCursor()
+            fmt = QTextCharFormat()
+            fmt.setFontPointSize(self.tamano_fuente_lectura)
+            cursor.select(QTextCursor.SelectionType.Document)
+            cursor.mergeCharFormat(fmt)
+            
+            # Asegurar que el texto que se escriba a continuación también tenga el tamaño
+            self.texto_redactar.mergeCurrentCharFormat(fmt)
         if self.is_dark_mode:
             self.setStyleSheet(f"""
                 QMainWindow, QWidget {{ background-color: #121212; color: #e0e0e0; }}
@@ -315,7 +339,7 @@ class BlogNetWindow(QMainWindow):
                 QLabel#lblMetricas {{ color: #555555; font-size: 11px; margin-top: 5px; }}
                 QLabel#lblTituloLectura {{ font-size: 22px; font-weight: bold; color: #000; margin-bottom: 5px; }}
                 QLabel#lblRespaldos {{ color: #2e7d32; font-weight: bold; font-size: 11px; border: 1px solid #2e7d32; border-radius: 4px; padding: 2px 6px; }}
-                QTextEdit {{ background: #ffffff; color: #111; border: none; border-radius: 8px; font-size: {self.tamano_fuente_lectura}px; }}
+                QTextEdit {{ background: #ffffff; color: #111; border: none; border-radius: 8px; }}
                 QLineEdit, QComboBox {{ background: #ffffff; color: black; border: 1px solid #ccc; padding: 5px; border-radius: 4px; }}
                 QListWidget {{ background: #ffffff; color: black; border: none; border-radius: 8px; padding: 5px; }}
                 QPushButton {{ background: #ffffff; color: black; border: 1px solid #ccc; border-radius: 4px; padding: 4px 8px; }}
@@ -389,10 +413,9 @@ class BlogNetWindow(QMainWindow):
         layout_filtros.addWidget(QLabel(self._t("Buscar:")))
         self.entrada_etiqueta_ui = QLineEdit()
         self.entrada_etiqueta_ui.setFixedWidth(150)
-        self.entrada_etiqueta_ui.returnPressed.connect(self._aplicar_filtros) # <-- NUEVO: Buscar al presionar Enter
+        self.entrada_etiqueta_ui.returnPressed.connect(self._aplicar_filtros)
         layout_filtros.addWidget(self.entrada_etiqueta_ui)
 
-        # NUEVO: Selector de Idioma
         layout_filtros.addWidget(QLabel(self._t("Idioma:")))
         self.combo_idioma = QComboBox()
         self.combo_idioma.addItems([self._t("Todos los idiomas")] + [self._t(i) for i in IDIOMAS])
@@ -439,37 +462,248 @@ class BlogNetWindow(QMainWindow):
 
         layout.addWidget(col_izq, stretch=2)
 
-        # --- COLUMNA DERECHA (1/3) ---
+        # --- COLUMNA DERECHA (1/3) DINÁMICA ---
         col_der = QWidget()
-        layout_der = QVBoxLayout(col_der)
-        layout_der.setContentsMargins(10, 0, 0, 0)
-
-        layout_der.addWidget(QLabel(self._t("<b>⭐ Artículos más valorados</b>")))
-        self.lista_top_articulos = QListWidget()
-        self.lista_top_articulos.itemDoubleClicked.connect(self._abrir_desde_top)
-        layout_der.addWidget(self.lista_top_articulos, stretch=1)
-
-        layout_der.addSpacing(15)
-        self.btn_ver_colecciones = QPushButton(self._t("📚 Colecciones de la comunidad"))
-        self.btn_ver_colecciones.clicked.connect(lambda: self.tabs.setCurrentWidget(self.tab_colecciones))
-        layout_der.addWidget(self.btn_ver_colecciones)
-        lbl_explicacion = QLabel(self._t("La comunidad de BlogNet puede crear colecciones de artículos de uno o varios autores sobre una temática. Aquí las encontrarás todas."))
-        lbl_explicacion.setWordWrap(True)
-        lbl_explicacion.setStyleSheet("font-size: 11px; color: gray; font-style: italic;")
-        layout_der.addWidget(lbl_explicacion)
-        layout_der.addSpacing(15)
+        self.layout_der = QVBoxLayout(col_der)
+        self.layout_der.setContentsMargins(10, 0, 0, 0)
         
-        layout_der.addWidget(QLabel(self._t("<b>👤 Autores destacados</b>")))
-        self.combo_tiempo_autores = QComboBox()
-        self.combo_tiempo_autores.addItems([self._t("Este mes"), self._t("Esta semana"), self._t("Hoy")])
-        self.combo_tiempo_autores.currentTextChanged.connect(self._actualizar_top_autores)
-        layout_der.addWidget(self.combo_tiempo_autores)
+        # Botón de configuración (engranaje)
+        btn_config_layout = QHBoxLayout()
+        btn_config_layout.addStretch()
+        self.btn_config_widgets = QPushButton("⚙️")
+        self.btn_config_widgets.setToolTip(self._t("Configurar panel lateral"))
+        self.btn_config_widgets.setFixedSize(30, 30)
+        self.btn_config_widgets.clicked.connect(self._abrir_configuracion_widgets)
+        btn_config_layout.addWidget(self.btn_config_widgets)
+        self.layout_der.addLayout(btn_config_layout)
         
-        self.lista_top_autores = QListWidget()
-        self.lista_top_autores.itemDoubleClicked.connect(self._abrir_autor_desde_top)
-        layout_der.addWidget(self.lista_top_autores, stretch=1)
-
+        # Contenedor donde se inyectarán los widgets
+        self.widgets_container = QWidget()
+        self.widgets_layout = QVBoxLayout(self.widgets_container)
+        self.widgets_layout.setContentsMargins(0, 0, 0, 0)
+        self.widgets_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.layout_der.addWidget(self.widgets_container, stretch=1)
+        
         layout.addWidget(col_der, stretch=1)
+        
+        # Renderizar los widgets guardados
+        self._renderizar_panel_derecho()
+
+    def _abrir_configuracion_widgets(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self._t("Configurar Panel Lateral"))
+        dialog.setFixedSize(300, 350)
+        layout = QVBoxLayout(dialog)
+        
+        layout.addWidget(QLabel(self._t("Selecciona hasta 3 secciones para mostrar:")))
+        
+        # Widgets disponibles
+        opciones = [
+            ("articulos", self._t("⭐ Artículos más valorados")),
+            ("temas", self._t("🔥 Temas populares")),
+            ("autores", self._t("👤 Autores destacados")),
+            ("colecciones", self._t("📚 Colecciones destacadas")),
+            ("conversaciones", self._t("💬 Conversaciones"))
+        ]
+        
+        checkboxes = {}
+        activos = self.datos_db["config"].get("widgets_panel", ["articulos", "temas", "conversaciones"])
+        
+        for clave, texto in opciones:
+            cb = QCheckBox(texto)
+            cb.setChecked(clave in activos)
+            checkboxes[clave] = cb
+            layout.addWidget(cb)
+            
+        lbl_error = QLabel("")
+        lbl_error.setStyleSheet("color: red;")
+        layout.addWidget(lbl_error)
+        
+        def guardar():
+            seleccionados = [clave for clave, cb in checkboxes.items() if cb.isChecked()]
+            if len(seleccionados) > 3:
+                lbl_error.setText(self._t("Máximo 3 secciones permitidas."))
+                return
+            if not seleccionados:
+                lbl_error.setText(self._t("Selecciona al menos una."))
+                return
+                
+            # Guardar en BD
+            self.datos_db["config"]["widgets_panel"] = seleccionados
+            if self.db:
+                self.db.guardar_kv("widgets_panel", seleccionados)
+                
+            self._renderizar_panel_derecho()
+            dialog.accept()
+            
+        btn_guardar = QPushButton(self._t("Guardar"))
+        btn_guardar.clicked.connect(guardar)
+        layout.addWidget(btn_guardar)
+        dialog.exec()
+
+    def _renderizar_panel_derecho(self):
+        # Limpiar el layout
+        for i in reversed(range(self.widgets_layout.count())):
+            widget = self.widgets_layout.itemAt(i).widget()
+            if widget is not None:
+                widget.deleteLater()
+                
+        activos = self.datos_db["config"].get("widgets_panel", ["articulos", "temas", "conversaciones"])
+        
+        # Orden de visualización
+        if "articulos" in activos:
+            self.widgets_layout.addWidget(QLabel(self._t("<b>⭐ Artículos más valorados</b>")))
+            self.lista_top_articulos = QListWidget()
+            self.lista_top_articulos.itemDoubleClicked.connect(self._abrir_desde_top)
+            self.widgets_layout.addWidget(self.lista_top_articulos, stretch=1)
+            self._actualizar_top_articulos()
+            
+        if "temas" in activos:
+            self.widgets_layout.addWidget(QLabel(self._t("<b>🔥 Temas populares</b>")))
+            self.combo_tiempo_temas = QComboBox()
+            self.combo_tiempo_temas.addItems([self._t("Hoy"), self._t("Esta semana"), self._t("Este mes")])
+            self.combo_tiempo_temas.setCurrentIndex(1)
+            self.combo_tiempo_temas.currentTextChanged.connect(self._actualizar_temas_populares)
+            self.widgets_layout.addWidget(self.combo_tiempo_temas)
+            self.lista_temas = QListWidget()
+            self.lista_temas.itemDoubleClicked.connect(self._filtrar_por_tema)
+            self.widgets_layout.addWidget(self.lista_temas, stretch=1)
+            self._actualizar_temas_populares()
+            
+        if "autores" in activos:
+            self.widgets_layout.addWidget(QLabel(self._t("<b>👤 Autores destacados</b>")))
+            self.combo_filtro_autores = QComboBox()
+            self.combo_filtro_autores.addItems([self._t("Reputación global"), self._t("En ascenso")])
+            self.combo_filtro_autores.currentTextChanged.connect(self._actualizar_top_autores)
+            self.widgets_layout.addWidget(self.combo_filtro_autores)
+            self.lista_top_autores = QListWidget()
+            self.lista_top_autores.itemDoubleClicked.connect(self._abrir_autor_desde_top)
+            self.widgets_layout.addWidget(self.lista_top_autores, stretch=1)
+            self._actualizar_top_autores()
+            
+        if "colecciones" in activos:
+            self.widgets_layout.addWidget(QLabel(self._t("<b>📚 Colecciones destacadas</b>")))
+            self.lista_colecciones_destacadas = QListWidget()
+            self.lista_colecciones_destacadas.itemDoubleClicked.connect(lambda item: self._abrir_coleccion(item.data(Qt.ItemDataRole.UserRole)))
+            self.widgets_layout.addWidget(self.lista_colecciones_destacadas, stretch=1)
+            self._actualizar_colecciones_destacadas()
+            
+        if "conversaciones" in activos:
+            self.widgets_layout.addWidget(QLabel(self._t("<b>💬 Conversaciones</b>")))
+            self.lista_conversaciones = QListWidget()
+            self.lista_conversaciones.itemDoubleClicked.connect(self._abrir_conversacion_desde_panel)
+            self.widgets_layout.addWidget(self.lista_conversaciones, stretch=1)
+            self._actualizar_conversaciones()
+
+    def _actualizar_temas_populares(self):
+        if not hasattr(self, 'lista_temas'): return
+        self.lista_temas.clear()
+        from collections import Counter
+        
+        filtro_idx = self.combo_tiempo_temas.currentIndex()
+        ahora = time.time()
+        if filtro_idx == 0: limite = ahora - 86400
+        elif filtro_idx == 1: limite = ahora - (86400 * 7)
+        else: limite = ahora - (86400 * 30)
+        
+        conteo = Counter()
+        for art in self.datos_db["articulos_descubiertos"]:
+            try:
+                ts = int(art["id"].split("-")[-1])
+                if ts >= limite:
+                    for et in art.get("etiquetas", []):
+                        conteo[et.lower()] += 1
+                    cat = art.get("tematica")
+                    if cat: conteo[cat.lower()] += 1
+            except: pass
+            
+        for tema, cant in conteo.most_common(10):
+            item = QListWidgetItem(f"#{tema} ({cant})")
+            item.setData(Qt.ItemDataRole.UserRole, tema)
+            # Determinar si es una categoría o una etiqueta
+            if tema in TEMATICAS:
+                item.setData(Qt.ItemDataRole.UserRole + 1, "categoria")
+            else:
+                item.setData(Qt.ItemDataRole.UserRole + 1, "etiqueta")
+            self.lista_temas.addItem(item)
+
+    def _filtrar_por_tema(self, item):
+        if not item:
+            return
+        tema = item.data(Qt.ItemDataRole.UserRole)
+        
+        # Poner el tema en el campo de búsqueda global
+        self.entrada_etiqueta_ui.setText(tema)
+        # Limpiar el filtro de categoría para no restringir
+        self.combo_categoria.setCurrentIndex(0) # "Todas"
+        
+        # Aplicar el filtro
+        self._aplicar_filtros()
+        self.tabs.setCurrentWidget(self.tab_descubrir)
+            
+    def _actualizar_conversaciones(self):
+        if not hasattr(self, 'lista_conversaciones'): return
+        self.lista_conversaciones.clear()
+        
+        # Construir un mapa de respuestas: {id_padre: [id_hijo1, id_hijo2, ...]}
+        respuestas_por_padre = {}
+        for art in self.datos_db["articulos_descubiertos"]:
+            padre = art.get("respuesta_a")
+            if padre:
+                if padre not in respuestas_por_padre:
+                    respuestas_por_padre[padre] = []
+                respuestas_por_padre[padre].append(art["id"])
+        
+        # Buscar todas las raíces (artículos sin respuesta_a que tengan al menos una respuesta)
+        for art in self.datos_db["articulos_descubiertos"]:
+            if not art.get("respuesta_a") and art["id"] in respuestas_por_padre:
+                # Recolectar todos los IDs de la conversación en orden (raíz -> respuestas -> respuestas de respuestas)
+                ids_conversacion = []
+                def recolectar(aid):
+                    ids_conversacion.append(aid)
+                    for hijo in respuestas_por_padre.get(aid, []):
+                        recolectar(hijo)
+                recolectar(art["id"])
+                
+                num_respuestas = len(ids_conversacion) - 1
+                if num_respuestas > 0:
+                    item = QListWidgetItem(f'💬 {self._t("A partir de:")} "{art.get("titulo", "Sin título")}" ({num_respuestas} {self._t("respuestas")})')
+                    item.setData(Qt.ItemDataRole.UserRole, ids_conversacion)
+                    self.lista_conversaciones.addItem(item)
+
+    def _abrir_conversacion_desde_panel(self, item):
+        ids_conversacion = item.data(Qt.ItemDataRole.UserRole)
+        if not ids_conversacion: return
+        
+        # Buscar los objetos de los artículos en el orden recolectado
+        articulos_conv = []
+        for aid in ids_conversacion:
+            art = next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == aid), None)
+            if art:
+                articulos_conv.append(art)
+                
+        if not articulos_conv: return
+        
+        # Crear una "pseudo-colección" para aprovechar la navegación encadenada (Anterior/Siguiente)
+        self.coleccion_actual = {
+            "id": f"conv-{ids_conversacion[0]}",
+            "titulo": f'Conversación: {articulos_conv[0].get("titulo", "")}',
+            "articulos": ids_conversacion,
+            "es_conversacion": True
+        }
+        self.indice_coleccion = 0
+        self.tabs.setCurrentWidget(self.tab_leyendo)
+        self._nav_ir_a_articulo()
+
+    def _actualizar_colecciones_destacadas(self):
+        if not hasattr(self, 'lista_colecciones_destacadas'): return
+        self.lista_colecciones_destacadas.clear()
+        cols = list(self.datos_db.get("mis_colecciones", {}).values()) + list(self.datos_db.get("colecciones_descubiertas", {}).values())
+        cols.sort(key=lambda x: len(x.get("articulos", [])), reverse=True)
+        for c in cols[:10]:
+            item = QListWidgetItem(f"📚 {c.get('titulo', '')} ({len(c.get('articulos', []))})")
+            item.setData(Qt.ItemDataRole.UserRole, c["id"])
+            self.lista_colecciones_destacadas.addItem(item)
 
     def _aplicar_filtros(self):
         cat_sel = self.combo_categoria.currentText()
@@ -597,6 +831,10 @@ class BlogNetWindow(QMainWindow):
         
         self.texto_lectura = QTextEdit()
         self.texto_lectura.setReadOnly(True)
+        self.texto_lectura.setMouseTracking(True)
+        self.texto_lectura.mouseMoveEvent = self._texto_mouse_move
+        self.texto_lectura.setMouseTracking(True) # <-- NUEVO
+        self.texto_lectura.mouseMoveEvent = self._texto_mouse_move # <-- NUEVO
         layout_der.addWidget(self.texto_lectura)
 
         self.frame_botones_lectura = QHBoxLayout()
@@ -673,6 +911,70 @@ class BlogNetWindow(QMainWindow):
         self._aplicar_estilo()
         if self.articulo_actual:
             self.mostrar_articulo_completo(self.articulo_actual)
+
+    def _registrar_lectura_completada(self):
+        if not self.articulo_en_lectura:
+            return
+        aid = self.articulo_en_lectura["id"]
+        
+        # Verificar que el artículo sigue abierto
+        if not self.articulo_actual or self.articulo_actual["id"] != aid:
+            return
+            
+        art = self.articulo_en_lectura
+        if "lecturas" not in art:
+            art["lecturas"] = []
+            
+        if self.network.local_id not in art["lecturas"]:
+            art["lecturas"].append(self.network.local_id)
+            
+            # Actualizar en descubiertos
+            for a in self.datos_db["articulos_descubiertos"]:
+                if a["id"] == aid:
+                    if "lecturas" not in a: a["lecturas"] = []
+                    if self.network.local_id not in a["lecturas"]:
+                        a["lecturas"].append(self.network.local_id)
+                    if self.db:
+                        self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", (aid, json.dumps(a, ensure_ascii=False)))
+                        self.db.conn.commit()
+                    break
+                    
+            # Actualizar en guardados y propios
+            for lista in ["mis_articulos", "articulos_guardados"]:
+                if aid in self.datos_db.get(lista, {}):
+                    if "lecturas" not in self.datos_db[lista][aid]: self.datos_db[lista][aid]["lecturas"] = []
+                    if self.network.local_id not in self.datos_db[lista][aid]["lecturas"]:
+                        self.datos_db[lista][aid]["lecturas"].append(self.network.local_id)
+                    if self.db:
+                        self.db.cursor.execute(f"INSERT OR REPLACE INTO {lista if lista == 'mis_articulos' else 'articulos_guardados'} (id, datos) VALUES (?, ?)", (aid, json.dumps(self.datos_db[lista][aid], ensure_ascii=False)))
+                        self.db.conn.commit()
+            
+            # Enviar a la red
+            if self.network:
+                self.network.enviar_lectura(aid, art.get("autor"))
+                
+            self.actualizar_paginacion()
+    def actualizar_lectura_en_vivo(self, value):
+        aid = value.get("id")
+        peer = value.get("peer")
+        if not aid or not peer: return
+        
+        for a in self.datos_db["articulos_descubiertos"]:
+            if a["id"] == aid:
+                if "lecturas" not in a: a["lecturas"] = []
+                if peer not in a["lecturas"]:
+                    a["lecturas"].append(peer)
+                    if self.db:
+                        self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", (aid, json.dumps(a, ensure_ascii=False)))
+                        self.db.conn.commit()
+                break
+                
+        if self.articulo_actual and self.articulo_actual["id"] == aid:
+            if "lecturas" not in self.articulo_actual: self.articulo_actual["lecturas"] = []
+            if peer not in self.articulo_actual["lecturas"]:
+                self.articulo_actual["lecturas"].append(peer)
+                
+        self.actualizar_paginacion()
 
     def _disminuir_fuente(self):
         if self.tamano_fuente_lectura > 10:
@@ -752,21 +1054,30 @@ class BlogNetWindow(QMainWindow):
         self.combo_categoria_redactar.addItems([self._t(t) for t in TEMATICAS])
         form_layout.addWidget(self.combo_categoria_redactar, 2, 1)
 
-        # Selector de Idioma del artículo (Automático = idioma del sistema)
         form_layout.addWidget(QLabel(self._t("Idioma del artículo:")), 3, 0)
         self.combo_idioma_publicar = QComboBox()
         self.combo_idioma_publicar.addItems([self._t("Automático")] + [self._t(i) for i in IDIOMAS])
         
-        # Seleccionar el idioma del sistema por defecto
         idioma_defecto = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
         idx = self.combo_idioma_publicar.findText(idioma_defecto)
         if idx >= 0: self.combo_idioma_publicar.setCurrentIndex(idx)
         
         form_layout.addWidget(self.combo_idioma_publicar, 3, 1)
+
+        # NUEVO: Campo para Serie
+        form_layout.addWidget(QLabel(self._t("Serie (opcional):")), 4, 0)
+        self.entrada_serie_ui = QLineEdit()
+        self.entrada_serie_ui.setPlaceholderText(self._t("Ej: Mi viaje por Asia"))
+        form_layout.addWidget(self.entrada_serie_ui, 4, 1)
+        
         layout.addLayout(form_layout)
 
         # EL EDITOR (Se crea ANTES de la barra)
         self.texto_redactar = QTextEdit()
+        self.texto_redactar.setObjectName("editorRedactar")
+        doc_font = self.texto_lectura.document().defaultFont()
+        self.texto_redactar.document().setDefaultFont(doc_font)
+        self.texto_redactar.setFont(doc_font)
         self.texto_redactar.setAcceptRichText(True)
         self.texto_redactar.setViewportMargins(100, 10, 100, 10) 
 
@@ -1010,14 +1321,24 @@ class BlogNetWindow(QMainWindow):
                 QMessageBox.warning(self, "Filtro anti-spam", "Este artículo da para más conversación. Desarrolla más tu idea (mínimo 100 palabras).")
                 return
             from collections import Counter
+            # 1. Chequeo de letras repetidas
             letras = [c.lower() for c in texto_plano if c.isalpha()]
             if letras:
                 conteo_letras = Counter(letras)
                 letra_mas_comun, cantidad_maxima = conteo_letras.most_common(1)[0]
                 proporcion_maxima = cantidad_maxima / len(letras)
-                
-                # Si una sola letra ocupa más del 25% del texto, es spam repetitivo (ej. "ajajajaja")
                 if proporcion_maxima > 0.25:
+                    QMessageBox.warning(self, "Filtro anti-spam", "El texto parece repetitivo. Por favor, escribe una respuesta real.")
+                    return
+            
+            # 2. Chequeo de palabras repetidas (ej. "manzana manzana manzana...")
+            palabras_lista = [p.lower() for p in texto_plano.split() if p.isalpha()]
+            if palabras_lista:
+                conteo_palabras = Counter(palabras_lista)
+                palabra_mas_comun, cantidad_maxima_palabra = conteo_palabras.most_common(1)[0]
+                proporcion_palabra = cantidad_maxima_palabra / len(palabras_lista)
+                # Si una palabra ocupa más del 30% del texto, es spam
+                if proporcion_palabra > 0.30:
                     QMessageBox.warning(self, "Filtro anti-spam", "El texto parece repetitivo. Por favor, escribe una respuesta real.")
                     return
         # -----------------------------------------------------
@@ -1058,6 +1379,41 @@ class BlogNetWindow(QMainWindow):
         }
         firma = self.network._firmar_mensaje(datos_firma)
         llave = self.network.llave_publica
+        # RECUPERAR DATOS DE RESPUESTA SI ESTAMOS EDITANDO O RESPONDIENDO
+        datos_respuesta = {}
+        if self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
+            orig = self.datos_db["mis_articulos"][self.editando_id]
+            if orig.get("respuesta_a"):
+                datos_respuesta = {
+                    "respuesta_a": orig["respuesta_a"],
+                    "respuesta_a_titulo": orig.get("respuesta_a_titulo", ""),
+                    "respuesta_a_autor_nombre": orig.get("respuesta_a_autor_nombre", ""),
+                    "respuesta_a_autor_id": orig.get("respuesta_a_autor_id", "")
+                }
+        elif self.respondiendo_a:
+            datos_respuesta = {
+                "respuesta_a": self.respondiendo_a["id"],
+                "respuesta_a_titulo": self.respondiendo_a.get("titulo", ""),
+                "respuesta_a_autor_nombre": self.respondiendo_a.get("autor_nombre", ""),
+                "respuesta_a_autor_id": self.respondiendo_a.get("autor", "")
+            }
+
+        # RECUPERAR DATOS DE LA SERIE
+        serie_nombre = self.entrada_serie_ui.text().strip()
+        datos_serie = {}
+        if serie_nombre:
+            if self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
+                # Si editamos, mantenemos la parte que ya tenía
+                parte = self.datos_db["mis_articulos"][self.editando_id].get("serie_parte", 1)
+            else:
+                # Si es nuevo, calculamos cuántos artículos de esta serie ya existen
+                articulos_serie = [a for a in self.datos_db["mis_articulos"].values() if a.get("serie_nombre") == serie_nombre and a.get("autor") == self.network.local_id]
+                parte = len(articulos_serie) + 1
+            
+            datos_serie = {
+                "serie_nombre": serie_nombre,
+                "serie_parte": parte
+            }
 
         anuncio = {
             "id": articulo_id, "titulo": titulo, "etiquetas": lista_etiquetas,
@@ -1078,6 +1434,9 @@ class BlogNetWindow(QMainWindow):
             anuncio["respuesta_a_titulo"] = self.respondiendo_a.get("titulo", "")
             anuncio["respuesta_a_autor_nombre"] = self.respondiendo_a.get("autor_nombre", "")
             anuncio["respuesta_a_autor_id"] = self.respondiendo_a.get("autor", "")
+        
+        anuncio.update(datos_respuesta)
+        anuncio.update(datos_serie)
         
         art_completo = anuncio.copy()
         art_completo["contenido"] = {"html": html_content, "texto": texto_plano, "imagenes": {}, "tags": {}}
@@ -1144,6 +1503,7 @@ class BlogNetWindow(QMainWindow):
         self.btn_publicar.setText(self._t("Publicar artículo"))
         self.entrada_titulo_ui.clear()
         self.entrada_etiquetas_ui.clear()
+        self.entrada_serie_ui.clear() # <-- NUEVO
         self.texto_redactar.clear()
 
     def _preparar_respuesta(self):
@@ -1712,10 +2072,24 @@ class BlogNetWindow(QMainWindow):
         notifs = self.datos_db["config"].get("notificaciones_etiquetas", [])
         
         for notif in notifs:
-            if notif.get("es_seguidor"):
-                texto = notif.get("titulo", self._t("Nuevo seguidor"))
+            tipo = notif.get("tipo", "tag")
+            autor_nombre = notif.get("autor_nombre", "Desconocido")
+            titulo_art = notif.get("titulo", "")
+            
+            if tipo == "tag":
+                texto = f"🔔 {self._t('Te etiquetaron en:')} {titulo_art} ({self._t('por')} {autor_nombre})"
+            elif tipo == "like":
+                texto = f"⭐ A {autor_nombre} le gustó tu artículo: {titulo_art}"
+            elif tipo == "seguidor":
+                texto = f"👤 {autor_nombre} te ha empezado a seguir"
+            elif tipo == "backup":
+                texto = f"🛡️ {autor_nombre} está respaldando tu artículo: {titulo_art}"
+            elif tipo == "mencion":
+                texto = f"📢 {autor_nombre} te mencionó en: {titulo_art}"
+            elif tipo == "coleccion":
+                texto = f"📚 Te incluyeron en la colección: {notif.get('coleccion_titulo', '')} - Artículo: {titulo_art}"
             else:
-                texto = f"🔔 {self._t('Te etiquetaron en:')} {notif.get('titulo', '')} ({self._t('por')} {notif.get('autor_nombre', '')})"
+                texto = titulo_art
                 
             item = QListWidgetItem(texto)
             item.setData(Qt.ItemDataRole.UserRole, notif)
@@ -1846,6 +2220,13 @@ class BlogNetWindow(QMainWindow):
                 for n in nombres:
                     if n not in self.network.tags_revocadas[aid]:
                         self.network.tags_revocadas[aid].append(n)
+
+        # --- NUEVO: Actualizar los widgets del panel derecho ---
+        if hasattr(self, 'lista_top_articulos'): self._actualizar_top_articulos()
+        if hasattr(self, 'lista_temas'): self._actualizar_temas_populares()
+        if hasattr(self, 'lista_top_autores'): self._actualizar_top_autores()
+        if hasattr(self, 'lista_colecciones_destacadas'): self._actualizar_colecciones_destacadas()
+        if hasattr(self, 'lista_conversaciones'): self._actualizar_conversaciones()
 
     def _poblar_listas_laterales(self):
         self.lista_autores_ui.clear()
@@ -2600,7 +2981,7 @@ class BlogNetWindow(QMainWindow):
         if self.filtro_idioma_actual != "Todos los idiomas" and self.filtro_idioma_actual != self._t("Todos los idiomas"):
             art_filtrados = [a for a in art_filtrados if a.get("idioma", "Español") == self.filtro_idioma_actual]
         if self.filtro_etiqueta_actual:
-            busqueda = self.filtro_etiqueta_actual
+            busqueda = self.filtro_etiqueta_actual.lower()
             def coincide(articulo):
                 # 1. Buscar en el título
                 if busqueda in str(articulo.get("titulo", "")).lower(): return True
@@ -2608,7 +2989,9 @@ class BlogNetWindow(QMainWindow):
                 if any(busqueda in str(e).lower() for e in articulo.get("etiquetas", [])): return True
                 # 3. Buscar en el nombre del autor
                 if busqueda in str(articulo.get("autor_nombre", "")).lower(): return True
-                # 4. Buscar en el texto del contenido (si está disponible)
+                # 4. Buscar en la categoría (NUEVO)
+                if busqueda in str(articulo.get("tematica", "")).lower(): return True
+                # 5. Buscar en el texto del contenido (si está disponible)
                 contenido = articulo.get("contenido", {})
                 if isinstance(contenido, dict) and busqueda in str(contenido.get("texto", "")).lower():
                     return True
@@ -2696,6 +3079,15 @@ class BlogNetWindow(QMainWindow):
                 self.texto_lectura.setPlainText(self._t("No hay nodos disponibles ofreciendo este artículo en este momento.\nIntenta actualizar la red o espera a que el autor se conecte."))
                 QMessageBox.warning(self, self._t("Artículo no disponible"), self._t("No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos)."))
 
+    def _texto_mouse_move(self, event):
+        cursor = self.texto_lectura.cursorForPosition(event.pos())
+        href = cursor.charFormat().anchorHref()
+        if href:
+            self.texto_lectura.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.texto_lectura.viewport().setCursor(Qt.CursorShape.IBeamCursor)
+        QTextEdit.mouseMoveEvent(self.texto_lectura, event)
+
     def _texto_mouse_press(self, event):
         cursor = self.texto_lectura.cursorForPosition(event.pos())
         href = cursor.charFormat().anchorHref()
@@ -2729,6 +3121,23 @@ class BlogNetWindow(QMainWindow):
             return
             
         QTextEdit.mousePressEvent(self.texto_lectura, event)
+
+        if href and href.startswith("serie:"):
+            target_id = href.replace("serie:", "")
+            # Buscar el artículo en local
+            target_art = next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == target_id), None)
+            if not target_art:
+                target_art = self.datos_db.get("mis_articulos", {}).get(target_id) or self.datos_db.get("articulos_guardados", {}).get(target_id)
+            
+            if target_art:
+                self.abrir_articulo(target_art)
+            else:
+                # Si no lo tenemos, pedirlo a la red
+                self.lbl_titulo_lectura.setText(self._t("Cargando parte de la serie..."))
+                if self.network:
+                    autor_id = self.articulo_actual.get("autor") if self.articulo_actual else None
+                    self.network.pedir_articulo(target_id, autor_id)
+            return
 
     def _crear_coleccion_ui(self):
         todos_los_articulos = {}
@@ -3075,6 +3484,26 @@ class BlogNetWindow(QMainWindow):
         # Detener el temporizador porque el artículo llegó
         if hasattr(self, 'timer_busqueda') and self.timer_busqueda.isActive():
             self.timer_busqueda.stop()
+        # Lógica del contador de lecturas
+        self.timer_lectura.stop()
+        self.articulo_en_lectura = art
+        if art.get("autor") != self.network.local_id: # No contar mis propias lecturas
+            if self.network.local_id not in art.get("lecturas", []): # No contar si ya lo leí
+                texto_plano = art.get("contenido", {}).get("texto", "")
+                if not texto_plano and "html" in art.get("contenido", {}):
+                    texto_plano = re.sub(r'<[^>]*>', '', art["contenido"]["html"])
+                
+                palabras = len(texto_plano.split())
+                # Velocidad de lectura promedio: 200 palabras por minuto.
+                # Tiempo mínimo para contar como leído: 50% del tiempo estimado.
+                minutos_estimados = palabras / 200
+                tiempo_minimo_ms = int((minutos_estimados * 60 * 1000) * 0.5)
+                
+                # Si el artículo es muy corto, al menos esperar 5 segundos
+                if tiempo_minimo_ms < 5000:
+                    tiempo_minimo_ms = 5000
+                    
+                self.timer_lectura.start(tiempo_minimo_ms)
             
         # NUEVO: Si el artículo no tiene contenido, buscar una copia local que sí lo tenga
         if not art.get("contenido"):
@@ -3167,6 +3596,31 @@ class BlogNetWindow(QMainWindow):
             titulo_original = art.get("respuesta_a_titulo", "otro artículo")
             autor_original = art.get("respuesta_a_autor_nombre", "Desconocido")
             respuesta_html = f'<p style="text-align:left; font-size: 12px; color: #888; margin-bottom: 20px;">Este artículo es una respuesta a <a href="reply_to:{id_original}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{titulo_original}</a> de {autor_original}</p>'
+        # NUEVO: Lógica de la Serie
+        serie_html = ""
+        if art.get("serie_nombre") and art.get("serie_parte"):
+            serie_nombre = art["serie_nombre"]
+            parte = art["serie_parte"]
+            # Buscar todos los artículos de la serie (en propios, guardados y descubiertos)
+            todos_los_arts = list(self.datos_db["mis_articulos"].values()) + list(self.datos_db["articulos_guardados"].values()) + self.datos_db["articulos_descubiertos"]
+            serie_arts = [a for a in todos_los_arts if a.get("serie_nombre") == serie_nombre and a.get("autor") == art.get("autor")]
+            
+            # Evitar duplicados por ID
+            serie_arts = {a["id"]: a for a in serie_arts}.values()
+            total = max([a.get("serie_parte", 1) for a in serie_arts]) if serie_arts else parte
+
+            serie_html = f'<div style="background-color: #eef; border-left: 4px solid #005a9e; padding: 10px; margin-bottom: 20px;"><p style="margin:0; font-size: 14px; font-weight: bold; color: #005a9e;">📚 {self._t("Parte")} {parte} {self._t("de")} {total}: {serie_nombre}</p>'
+
+            # Buscar anterior y siguiente
+            prev_id = next((a["id"] for a in serie_arts if a.get("serie_parte") == parte - 1), None)
+            next_id = next((a["id"] for a in serie_arts if a.get("serie_parte") == parte + 1), None)
+
+            if prev_id:
+                serie_html += f'<p style="margin: 5px 0 0 0;"><a href="serie:{prev_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {self._t("Volver a la parte anterior")}</a></p>'
+            if next_id:
+                serie_html += f'<p style="margin: 5px 0 0 0; text-align:right;"><a href="serie:{next_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{self._t("Leer siguiente parte")} ▶</a></p>'
+            
+            serie_html += '</div>'
 
         self.texto_lectura.clear()
         
@@ -3181,17 +3635,26 @@ class BlogNetWindow(QMainWindow):
                 self.btn_seguir.hide()
                 self.btn_respaldar.hide()
 
+                es_conversacion = self.coleccion_actual.get("es_conversacion", False)
+                
+                if es_conversacion:
+                    texto_prev = self._t("Volver al artículo anterior en la conversación")
+                    texto_next = self._t("Leer siguiente artículo en la conversación")
+                else:
+                    texto_prev = self._t("Volver al artículo anterior")
+                    texto_next = self._t("Leer siguiente artículo de la colección")
+
                 if self.indice_coleccion > 0:
-                    prev_link = f'<p><a href="prev_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {self._t("Volver al artículo anterior")}</a></p>'
+                    prev_link = f'<p><a href="prev_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {texto_prev}</a></p>'
                     html_final = firma_html + prev_link + html_articulo
                 else:
-                    html_final = firma_html + respuesta_html + html_articulo
+                    html_final = firma_html + html_articulo
 
                 if self.indice_coleccion < len(self.coleccion_actual["articulos"]) - 1:
-                    next_link = f'<br><p style="text-align:right;"><a href="next_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">{self._t("Leer siguiente artículo de la colección")} ▶</a></p>'
+                    next_link = f'<br><p style="text-align:right;"><a href="next_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">{texto_next} ▶</a></p>'
                     html_final += next_link
             else:
-                html_final = firma_html + respuesta_html + html_articulo
+                html_final = firma_html + respuesta_html + serie_html + html_articulo
                 
             self.texto_lectura.setHtml(html_final)
             
@@ -3249,28 +3712,61 @@ class BlogNetWindow(QMainWindow):
         if not hasattr(self, 'lista_top_autores'): return
         self.lista_top_autores.clear()
         
-        filtro = self.combo_tiempo_autores.currentText()
-        ahora = time.time()
-        filtro_idx = self.combo_tiempo_autores.currentIndex()
-        if filtro_idx == 2: limite = ahora - 86400
-        elif filtro_idx == 1: limite = ahora - (86400 * 7)
-        else: limite = ahora - (86400 * 30)
-        
+        filtro = self.combo_filtro_autores.currentText()
         conteo = {}
-        for art in self.datos_db["articulos_descubiertos"]:
-            try:
-                ts = int(art["id"].split("-")[-1])
-                if ts >= limite:
-                    autor_id = art.get("autor")
-                    nombre = art.get("autor_nombre", "Desconocido")
+        
+        # CORREGIDO: Ahora busca el texto "Reputación global"
+        if filtro == self._t("Reputación global"):
+            # Calcular reputación global
+            for art in self.datos_db["articulos_descubiertos"]:
+                autor_id = art.get("autor")
+                if autor_id:
                     if autor_id not in conteo:
-                        conteo[autor_id] = {"nombre": nombre, "cantidad": 0}
-                    conteo[autor_id]["cantidad"] += 1
-            except: pass
+                        conteo[autor_id] = {"nombre": art.get("autor_nombre", "Desconocido"), "puntos": 0}
+                    
+                    # Fórmula de reputación
+                    puntos = 1 # Por publicar
+                    puntos += len(art.get("likes", [])) * 2
+                    puntos += len(art.get("lecturas", [])) * 3
+                    puntos += art.get("respaldos", 0) * 5
+                    
+                    conteo[autor_id]["puntos"] += puntos
+                    
+        else: # En ascenso
+            ahora = time.time()
+            limite_reciente = ahora - (86400 * 7)
+            limite_anterior = ahora - (86400 * 14)
             
-        top = sorted(conteo.items(), key=lambda x: x[1]["cantidad"], reverse=True)[:10]
+            recientes = {}
+            anteriores = {}
+            for art in self.datos_db["articulos_descubiertos"]:
+                try:
+                    ts = int(art["id"].split("-")[-1])
+                    autor_id = art.get("autor")
+                    if not autor_id: continue
+                    nombre = art.get("autor_nombre", "Desconocido")
+                    if ts >= limite_reciente:
+                        if autor_id not in recientes: recientes[autor_id] = 0
+                        recientes[autor_id] += 1
+                    elif limite_anterior <= ts < limite_reciente:
+                        if autor_id not in anteriores: anteriores[autor_id] = 0
+                        anteriores[autor_id] += 1
+                except: pass
+                
+            for autor_id, cant in recientes.items():
+                prev = anteriores.get(autor_id, 0)
+                crecimiento = cant - prev
+                if crecimiento > 0:
+                    conteo[autor_id] = {"nombre": self.datos_db["perfiles_autores"].get(autor_id, {}).get("nombre", "Desconocido"), "puntos": crecimiento}
+                    
+        top = sorted(conteo.items(), key=lambda x: x[1]["puntos"], reverse=True)[:10]
         for autor_id, datos in top:
-            item = QListWidgetItem(f"{datos['nombre']} ({datos['cantidad']} {self._t('arts')})")
+            # Mostrar la insignia si es reputación, o el crecimiento si es ascenso
+            if filtro == self._t("Reputación global"):
+                item = QListWidgetItem(f"📈 {datos['nombre']} ({datos['puntos']} pts)")
+            else:
+                item = QListWidgetItem(f"📈 {datos['nombre']} (+{datos['puntos']})")
+                
             item.setData(Qt.ItemDataRole.UserRole, autor_id)
             self.lista_top_autores.addItem(item)
 

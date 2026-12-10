@@ -16,6 +16,7 @@ class NetworkManager(QObject):
     like_recibido = pyqtSignal(dict)
     articulo_borrado = pyqtSignal(str)
     respaldo_recibido = pyqtSignal(dict)
+    lectura_recibida = pyqtSignal(dict)
 
     def __init__(self, data_dir="./blog_state", datos_db=None):
         super().__init__()
@@ -72,6 +73,7 @@ class NetworkManager(QObject):
         self.node.on_json("sync_request", self._al_recibir_sync_request)
         self.node.on_json("article_content", self._al_recibir_contenido)
         self.node.on_json("like_article", self._al_recibir_like)
+        self.node.on_json("read_article", self._al_recibir_lectura)
         self.node.on_json("get_article", self._al_recibir_peticion_articulo)
         self.node.on_json("save_ping", self._al_recibir_save_ping)
         self.node.on_json("remove_ping", self._al_recibir_remove_ping)
@@ -363,6 +365,23 @@ class NetworkManager(QObject):
     def _al_recibir_like(self, peer_id, value):
         self.like_recibido.emit(value)
 
+    def enviar_lectura(self, articulo_id, autor_id):
+        def _enviar():
+            try:
+                datos_firma = {"id": articulo_id, "peer": self.local_id, "tipo": "read"}
+                payload = datos_firma.copy()
+                payload["llave"] = self.llave_publica
+                payload["firma"] = self._firmar_mensaje(datos_firma)
+                
+                self.node.publish("blog:actividad", json.dumps(payload).encode())
+                if autor_id:
+                    self.node.send_json(autor_id, "read_article", payload)
+            except Exception: pass
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def _al_recibir_lectura(self, peer_id, value):
+        self.lectura_recibida.emit(value)
+
     def obtener_ip_local(self):
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -603,6 +622,8 @@ class NetworkManager(QObject):
             msg = json.loads(data.decode())
             if msg.get("tipo") == "like":
                 self.like_recibido.emit(msg)
+            elif msg.get("tipo") == "read":
+                self.lectura_recibida.emit(msg)
             elif msg.get("tipo") == "backup":
                 if "llave" in msg and "firma" in msg:
                     try:
