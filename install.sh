@@ -1,23 +1,18 @@
 #!/bin/bash
 
-echo "¿Qué versión de BlogNet deseas instalar?"
-echo "1) Alpha (Tkinter - Clásica)"
-echo "2) Beta (PyQt6 - Nueva interfaz)"
-read -p "Opción [1 o 2]: " opcion < /dev/tty
-
-if [ "$opcion" == "2" ]; then
-    CARPETA="beta"
-    COMANDO="python main.py"
-    DEPS="librats Pillow ebooklib pynacl qtawesome"
-else
-    CARPETA="alpha"
-    COMANDO="python blog_p2p_gui.py"
-    DEPS="librats Pillow ebooklib pynacl"
+echo "=== Instalador de BlogNet ==="
+read -p "¿Deseas instalar BlogNet en este sistema? (s/n): " confirm < /dev/tty
+if [[ "$confirm" != "s" && "$confirm" != "S" ]]; then
+    echo "Instalación cancelada."
+    exit 0
 fi
 
-echo "Instalando BlogNet ($CARPETA)..."
+echo "Solicitando permisos de administrador..."
+sudo -v
+
+echo "Instalando dependencias del sistema..."
 sudo apt update
-sudo apt install -y python3 python3-venv python3-tk git python3-pyqt6
+sudo apt install -y python3 python3-venv git python3-pyqt6
 
 sudo mkdir -p /opt/blognet
 sudo chown $USER /opt/blognet
@@ -29,8 +24,6 @@ else
     cd /opt/blognet
 fi
 
-cd $CARPETA
-
 # Borramos el entorno virtual viejo para empezar limpio
 rm -rf .venv
 
@@ -38,23 +31,23 @@ rm -rf .venv
 python3 -m venv .venv --system-site-packages
 source .venv/bin/activate
 pip install --upgrade pip
-pip install $DEPS
+pip install librats Pillow ebooklib pynacl qtawesome
 
 # Crear lanzador en la terminal
 sudo tee /usr/local/bin/blognet > /dev/null << EOF
 #!/bin/bash
-cd /opt/blognet/$CARPETA
+cd /opt/blognet
 source .venv/bin/activate
-$COMANDO "\$@"
+python main.py "\$@"
 EOF
 sudo chmod +x /usr/local/bin/blognet
 
-# --- NUEVO: Instalar ícono y acceso directo en el menú ---
+# --- Instalar ícono y acceso directo en el menú ---
 echo "Creando acceso directo en el menú de aplicaciones..."
 
 # 1. Copiar el ícono a la carpeta de íconos del usuario
 mkdir -p ~/.local/share/icons/hicolor/256x256/apps/
-cp /opt/blognet/$CARPETA/blognet.png ~/.local/share/icons/hicolor/256x256/apps/blognet.png
+cp /opt/blognet/blognet.png ~/.local/share/icons/hicolor/256x256/apps/blognet.png
 
 # 2. Crear el archivo .desktop para el menú
 mkdir -p ~/.local/share/applications/
