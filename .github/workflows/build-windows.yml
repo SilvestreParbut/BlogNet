@@ -24,11 +24,10 @@ jobs:
 
     - name: Build with PyInstaller
       run: |
-        cd beta
         pyinstaller --onedir --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-binary "C:\Windows\System32\icu*.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
 
     - name: Upload Executable
       uses: actions/upload-artifact@v4
       with:
         name: BlogNet-Windows-Beta
-        path: beta/dist/BlogNet/
+        path: dist/BlogNet/
