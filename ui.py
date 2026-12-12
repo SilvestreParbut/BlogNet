@@ -901,35 +901,24 @@ class BlogNetWindow(QMainWindow):
     def _forzar_tamano_redactar(self):
         if not hasattr(self, 'texto_redactar'): return
         
-        # 1. Forzar márgenes laterales idénticos a "Leyendo"
         self.texto_redactar.setViewportMargins(100, 10, 100, 10)
         
-        # 2. Fuente por defecto
         doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
         self.texto_redactar.document().setDefaultFont(doc_font)
         self.texto_redactar.setFont(doc_font)
 
-        # 3. Aplicar formato forzado a todo el texto (sobrescribe estilos HTML)
-        cursor = self.texto_redactar.textCursor()
-        cursor.beginEditBlock() # Optimiza la aplicación
-        cursor.select(QTextCursor.SelectionType.Document)
+        # Estilos para los encabezados (h1 y h2) y párrafos
+        self.texto_redactar.document().setDefaultStyleSheet("""
+            h1 { font-size: 24pt; font-weight: bold; margin-top: 20px; margin-bottom: 10px; }
+            h2 { font-size: 18pt; font-weight: bold; margin-top: 15px; margin-bottom: 8px; }
+            p { margin-bottom: 10px; }
+        """)
         
-        # Forzar tamaño de letra
+        # Solo aplicar tamaño al texto que se escriba a partir de ahora
+        cursor = self.texto_redactar.textCursor()
         fmt = QTextCharFormat()
         fmt.setFontPointSize(self.tamano_fuente_lectura)
         fmt.setFontFamily("Helvetica")
-        cursor.setCharFormat(fmt) # <--- setCharFormat sobrescribe, mergeCharFormat no
-        
-        # Forzar espaciado de línea y márgenes (igual que en Leyendo)
-        block_fmt = QTextBlockFormat()
-        block_fmt.setLineHeight(100, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
-        block_fmt.setTopMargin(0)
-        block_fmt.setBottomMargin(10)
-        cursor.setBlockFormat(block_fmt) # <--- setBlockFormat sobrescribe
-        
-        cursor.clearSelection()
-        cursor.endEditBlock()
-        self.texto_redactar.setTextCursor(cursor)
         self.texto_redactar.mergeCurrentCharFormat(fmt)
 
     def _registrar_lectura_completada(self):
@@ -1147,12 +1136,12 @@ class BlogNetWindow(QMainWindow):
         
         btn_h1 = QPushButton(self._t("Título"))
         btn_h1.setToolTip(self._t("Título"))
-        btn_h1.clicked.connect(lambda: self._formato_titulo(24))
+        btn_h1.clicked.connect(lambda: self._formato_titulo(1))
         toolbar_layout.addWidget(btn_h1)
 
         btn_h2 = QPushButton(self._t("Subtítulo"))
         btn_h2.setToolTip(self._t("Subtítulo"))
-        btn_h2.clicked.connect(lambda: self._formato_titulo(18))
+        btn_h2.clicked.connect(lambda: self._formato_titulo(2))
         toolbar_layout.addWidget(btn_h2)
         
         toolbar_layout.addSpacing(10)
@@ -1209,20 +1198,20 @@ class BlogNetWindow(QMainWindow):
         fmt.setFontUnderline(not cursor.charFormat().fontUnderline())
         self._aplicar_formato_caracter(fmt)
 
-    def _formato_titulo(self, tamano):
-        fmt = QTextCharFormat()
+    def _formato_titulo(self, nivel):
         cursor = self.texto_redactar.textCursor()
-        # Si ya tiene este tamaño, volver al tamaño normal
-        if cursor.charFormat().fontPointSize() == tamano:
-            fmt.setFontPointSize(12) 
-            fmt.setFontWeight(QFont.Weight.Normal)
+        block_fmt = QTextBlockFormat()
+        if cursor.blockFormat().headingLevel() == nivel:
+            block_fmt.setHeadingLevel(0)
         else:
-            fmt.setFontPointSize(tamano)
-            fmt.setFontWeight(QFont.Weight.Bold)
-        self._aplicar_formato_caracter(fmt)
+            block_fmt.setHeadingLevel(nivel)
+        cursor.mergeBlockFormat(block_fmt)
 
     def _formato_alineacion(self, alineacion):
-        self.texto_redactar.setAlignment(alineacion)
+        cursor = self.texto_redactar.textCursor()
+        block_fmt = QTextBlockFormat()
+        block_fmt.setAlignment(alineacion)
+        cursor.mergeBlockFormat(block_fmt)
 
     def _aplicar_formato_caracter(self, fmt):
         cursor = self.texto_redactar.textCursor()
@@ -3696,12 +3685,17 @@ class BlogNetWindow(QMainWindow):
 
         self.texto_lectura.setViewportMargins(100, 10, 100, 10)
         
-        cursor = self.texto_lectura.textCursor()
-        cursor.select(QTextCursor.SelectionType.Document)
-        fmt = QTextCharFormat()
-        fmt.setFontPointSize(self.tamano_fuente_lectura) 
-        cursor.mergeCharFormat(fmt)
+        doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
+        self.texto_lectura.document().setDefaultFont(doc_font)
         
+        # Estilos para los encabezados (h1 y h2) y párrafos
+        self.texto_lectura.document().setDefaultStyleSheet("""
+            h1 { font-size: 24pt; font-weight: bold; margin-top: 20px; margin-bottom: 10px; }
+            h2 { font-size: 18pt; font-weight: bold; margin-top: 15px; margin-bottom: 8px; }
+            p { margin-bottom: 10px; }
+        """)
+        
+        cursor = self.texto_lectura.textCursor()
         cursor.clearSelection()
         cursor.movePosition(QTextCursor.MoveOperation.Start)
         self.texto_lectura.setTextCursor(cursor)
