@@ -2,7 +2,7 @@ from PyQt6.QtWidgets import (QMainWindow, QTabWidget, QWidget, QVBoxLayout,
                              QHBoxLayout, QLabel, QPushButton, QLineEdit, 
                              QComboBox, QListWidget, QTextEdit, QSplitter, 
                              QScrollArea, QFrame, QListWidgetItem, QGridLayout, 
-                             QFileDialog, QMessageBox, QToolBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QToolButton, QProgressBar, QDialog, QInputDialog, QCheckBox)
+                             QFileDialog, QMessageBox, QToolBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QToolButton, QProgressBar, QDialog, QInputDialog, QCheckBox, QMenu)
 from PyQt6.QtCore import Qt, pyqtSignal, QSize
 from PyQt6.QtGui import QFont, QTextCursor, QTextCharFormat, QTextBlockFormat, QImage, QTextImageFormat, QPixmap, QAction, QIcon
 from config import TEMATICAS, IDIOMAS, MAPEO_IDIOMAS
@@ -97,7 +97,13 @@ class ArticleCard(QFrame):
         # NUEVO: Añadir contador de respuestas si tiene
         if respuestas_count > 0:
             texto_meta += f"   |   💬 {respuestas_count} {self._t('respuestas')}"
-        texto_meta += f"   |   {self._t('Idioma:')} {self._t(idioma_art)}"
+        versiones = art.get("versiones", {})
+        if versiones:
+            nombres_idiomas = [idioma_art] + [MAPEO_IDIOMAS.get(cod, cod) for cod in versiones.keys()]
+            nombres_idiomas = list(dict.fromkeys(nombres_idiomas)) # Evitar duplicados
+            texto_meta += f"   |   {self._t('Idiomas:')} {', '.join(nombres_idiomas)}"
+        else:
+            texto_meta += f"   |   {self._t('Idioma:')} {idioma_art}"
         
         lbl_metricas = QLabel(texto_meta)
         lbl_metricas.setObjectName("lblMetricas")
@@ -153,6 +159,7 @@ class BlogNetWindow(QMainWindow):
         self.articulos_por_pagina = 20
         
         self.articulo_actual = None
+        self.idioma_lectura_actual = "original"
         self.tamano_fuente_lectura = 16
         self.filtro_categoria_actual = "Todas"
         self.filtro_idioma_actual = "Todos los idiomas"
@@ -807,7 +814,7 @@ class BlogNetWindow(QMainWindow):
         self.lbl_titulo_lectura.setObjectName("lblTituloLectura")
         self.lbl_titulo_lectura.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_titulo_lectura.setWordWrap(True)
-        self.lbl_titulo_lectura.setMaximumHeight(150) # Permite títulos largos pero no infinitos
+        self.lbl_titulo_lectura.setMaximumHeight(150)
         layout_der.addWidget(self.lbl_titulo_lectura)
         
         self.lbl_respaldos = QLabel()
@@ -820,8 +827,6 @@ class BlogNetWindow(QMainWindow):
         self.texto_lectura.setReadOnly(True)
         self.texto_lectura.setMouseTracking(True)
         self.texto_lectura.mouseMoveEvent = self._texto_mouse_move
-        self.texto_lectura.setMouseTracking(True) # <-- NUEVO
-        self.texto_lectura.mouseMoveEvent = self._texto_mouse_move # <-- NUEVO
         layout_der.addWidget(self.texto_lectura)
 
         self.frame_botones_lectura = QHBoxLayout()
@@ -867,6 +872,15 @@ class BlogNetWindow(QMainWindow):
         self.frame_botones_lectura.addSpacing(10)
         self.frame_botones_lectura.addWidget(self.btn_zoom_out)
         self.frame_botones_lectura.addWidget(self.btn_zoom_in)
+        
+        # NUEVO: Botón de traducciones
+        self.btn_traducciones = QPushButton(self._t("Traducciones"))
+        self.btn_traducciones.setStyleSheet("background-color: #005a9e; color: white; font-weight: bold;")
+        self.menu_traducciones = QMenu(self)
+        self.btn_traducciones.setMenu(self.menu_traducciones)
+        self.btn_traducciones.hide()
+        self.frame_botones_lectura.addWidget(self.btn_traducciones)
+        
         self.frame_botones_lectura.addStretch()
 
         layout_der.addLayout(self.frame_botones_lectura)
@@ -1066,6 +1080,16 @@ class BlogNetWindow(QMainWindow):
         self.entrada_serie_ui = QLineEdit()
         self.entrada_serie_ui.setPlaceholderText(self._t("Ej: Mi viaje por Asia"))
         layout_izq.addWidget(self.entrada_serie_ui)
+        # NUEVO: Selector de idioma de edición y botón de añadir
+        layout_izq.addWidget(QLabel(self._t("Idioma de edición:")))
+        self.combo_idioma_edicion = QComboBox()
+        self.combo_idioma_edicion.blockSignals(True)
+        self.combo_idioma_edicion.currentIndexChanged.connect(self._cambiar_idioma_edicion)
+        layout_izq.addWidget(self.combo_idioma_edicion)
+
+        self.btn_agregar_traduccion = QPushButton(self._t("🌐 Añadir traducción"))
+        self.btn_agregar_traduccion.clicked.connect(self._agregar_idioma_traduccion)
+        layout_izq.addWidget(self.btn_agregar_traduccion)
 
         layout_izq.addStretch() # Empuja los botones hacia abajo
 
@@ -1095,6 +1119,14 @@ class BlogNetWindow(QMainWindow):
         toolbar_layout.setSpacing(5)
         self.botones_toolbar = []
 
+        # EL EDITOR (Se crea primero para que los botones funcionen)
+        self.texto_redactar = QTextEdit()
+        self.texto_redactar.setAcceptRichText(True)
+        self.texto_redactar.setViewportMargins(100, 10, 100, 10)
+        doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
+        self.texto_redactar.document().setDefaultFont(doc_font)
+        self.texto_redactar.setFont(doc_font)
+
         def crear_btn(icono_qta, tooltip, funcion):
             btn = QPushButton()
             btn.setIcon(qta.icon(icono_qta, color='black' if not self.is_dark_mode else 'white'))
@@ -1105,27 +1137,31 @@ class BlogNetWindow(QMainWindow):
             self.botones_toolbar.append(btn)
             return btn
 
-        toolbar_layout.addWidget(crear_btn('fa5s.undo', self._t("Deshacer"), self.texto_redactar_undo_hack if hasattr(self, 'texto_redactar_undo_hack') else lambda: None))
-        # Nota: Como texto_redactar aún no existe, usamos un pequeño truco temporal para la barra
-        # Se corregirá en la siguiente línea al crear el editor.
+        toolbar_layout.addStretch() # Centra la barra
         
-        # EL EDITOR
-        self.texto_redactar = QTextEdit()
-        self.texto_redactar.setAcceptRichText(True)
-        self.texto_redactar.setViewportMargins(100, 10, 100, 10)
-        doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
-        self.texto_redactar.document().setDefaultFont(doc_font)
-        self.texto_redactar.setFont(doc_font)
-
-        # Ahora que el editor existe, conectamos los botones de la barra correctamente
+        # Botones de historial
         toolbar_layout.addWidget(crear_btn('fa5s.undo', self._t("Deshacer"), self.texto_redactar.undo))
         toolbar_layout.addWidget(crear_btn('fa5s.redo', self._t("Rehacer"), self.texto_redactar.redo))
         toolbar_layout.addSpacing(10)
+        
+        # Botones de formato de texto
         toolbar_layout.addWidget(crear_btn('fa5s.bold', self._t("Negrita"), self._formato_negrita))
         toolbar_layout.addWidget(crear_btn('fa5s.italic', self._t("Cursiva"), self._formato_cursiva))
         toolbar_layout.addWidget(crear_btn('fa5s.underline', self._t("Subrayado"), self._formato_subrayado))
         toolbar_layout.addSpacing(10)
         
+        # Botones de alineación
+        toolbar_layout.addWidget(crear_btn('fa5s.align-left', self._t("Izquierda"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignLeft)))
+        toolbar_layout.addWidget(crear_btn('fa5s.align-center', self._t("Centrar"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignCenter)))
+        toolbar_layout.addWidget(crear_btn('fa5s.align-right', self._t("Derecha"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignRight)))
+        toolbar_layout.addWidget(crear_btn('fa5s.align-justify', self._t("Justificar"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignJustify)))
+        toolbar_layout.addSpacing(10)
+        
+        # Botón de imagen
+        toolbar_layout.addWidget(crear_btn('fa5s.image', self._t("Insertar Imagen"), self._insertar_imagen_redactar))
+        toolbar_layout.addSpacing(10)
+        
+        # Botones de Título y Subtítulo (AHORA AL FINAL)
         btn_h1 = QPushButton(self._t("Título"))
         btn_h1.setToolTip(self._t("Título"))
         btn_h1.clicked.connect(lambda: self._formato_titulo(1))
@@ -1136,20 +1172,71 @@ class BlogNetWindow(QMainWindow):
         btn_h2.clicked.connect(lambda: self._formato_titulo(2))
         toolbar_layout.addWidget(btn_h2)
         
-        toolbar_layout.addSpacing(10)
-        toolbar_layout.addWidget(crear_btn('fa5s.align-left', self._t("Izquierda"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignLeft)))
-        toolbar_layout.addWidget(crear_btn('fa5s.align-center', self._t("Centrar"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignCenter)))
-        toolbar_layout.addWidget(crear_btn('fa5s.align-right', self._t("Derecha"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignRight)))
-        toolbar_layout.addWidget(crear_btn('fa5s.align-justify', self._t("Justificar"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignJustify)))
-        toolbar_layout.addSpacing(10)
-        toolbar_layout.addWidget(crear_btn('fa5s.image', self._t("Insertar Imagen"), self._insertar_imagen_redactar))
-        
-        toolbar_layout.addStretch()
+        toolbar_layout.addStretch() # Centra la barra
         
         layout_der.addLayout(toolbar_layout)
         layout_der.addWidget(self.texto_redactar)
 
         layout_principal.addWidget(panel_der, stretch=1)
+
+    def _cambiar_idioma_edicion(self):
+        if not self.idioma_edicion_actual: 
+            self.idioma_edicion_actual = self.combo_idioma_edicion.currentData()
+            return
+        
+        nuevo_idioma = self.combo_idioma_edicion.currentData()
+        if not nuevo_idioma or nuevo_idioma == self.idioma_edicion_actual: return
+        
+        # 1. Guardar el texto actual en el idioma anterior
+        if self.idioma_edicion_actual != "original":
+            self.versiones_traduccion[self.idioma_edicion_actual] = {
+                "titulo": self.entrada_titulo_ui.text().strip(),
+                "html": self.texto_redactar.toHtml(),
+                "texto": self.texto_redactar.toPlainText()
+            }
+            
+        # 2. Cargar el texto del nuevo idioma
+        self.idioma_edicion_actual = nuevo_idioma
+        
+        if nuevo_idioma == "original":
+            if self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
+                art = self.datos_db["mis_articulos"][self.editando_id]
+                self.entrada_titulo_ui.setText(art.get("titulo", ""))
+                contenido = art.get("contenido", {})
+                self.texto_redactar.setHtml(contenido.get("html", ""))
+            else:
+                self.entrada_titulo_ui.clear()
+                self.texto_redactar.clear()
+        else:
+            trad = self.versiones_traduccion.get(nuevo_idioma, {})
+            self.entrada_titulo_ui.setText(trad.get("titulo", ""))
+            self.texto_redactar.setHtml(trad.get("html", ""))
+            
+        self._forzar_tamano_redactar()
+
+    def _agregar_idioma_traduccion(self):
+        usados = [self.idioma_edicion_actual] + list(self.versiones_traduccion.keys())
+        if "original" in usados: usados.remove("original")
+        
+        idioma_orig = self.combo_idioma_publicar.currentText()
+        usados.append(idioma_orig)
+        
+        disponibles = [i for i in IDIOMAS if i not in usados]
+        
+        if not disponibles:
+            QMessageBox.information(self, "Info", "Ya has añadido todos los idiomas disponibles.")
+            return
+            
+        from PyQt6.QtWidgets import QInputDialog
+        idioma, ok = QInputDialog.getItem(self, self._t("Añadir traducción"), 
+                                          self._t("Selecciona el idioma:"), 
+                                          disponibles, 0, False)
+        if ok and idioma:
+            codigo = next((k for k, v in MAPEO_IDIOMAS.items() if self._t(v) == idioma or v == idioma), None)
+            if codigo:
+                nombre_nativo = MAPEO_IDIOMAS.get(codigo, codigo)
+                self.combo_idioma_edicion.addItem(nombre_nativo, codigo)
+                self.combo_idioma_edicion.setCurrentIndex(self.combo_idioma_edicion.count() - 1)
 
     def _crear_toolbar(self):
         toolbar = QToolBar("Formato de Texto")
@@ -1192,12 +1279,33 @@ class BlogNetWindow(QMainWindow):
 
     def _formato_titulo(self, nivel):
         cursor = self.texto_redactar.textCursor()
-        block_fmt = QTextBlockFormat()
-        if cursor.blockFormat().headingLevel() == nivel:
-            block_fmt.setHeadingLevel(0)
+        cursor.beginEditBlock()
+        
+        # 1. Seleccionar todo el bloque actual
+        cursor.select(QTextCursor.SelectionType.BlockUnderCursor)
+        
+        # 2. Aplicar tamaño y negrita según el nivel
+        char_fmt = QTextCharFormat()
+        if nivel == 1:
+            char_fmt.setFontPointSize(24)
+            char_fmt.setFontWeight(QFont.Weight.Bold)
+            block_fmt = QTextBlockFormat()
+            block_fmt.setHeadingLevel(1)
         else:
-            block_fmt.setHeadingLevel(nivel)
+            char_fmt.setFontPointSize(18)
+            char_fmt.setFontWeight(QFont.Weight.Bold)
+            block_fmt = QTextBlockFormat()
+            block_fmt.setHeadingLevel(2)
+            
+        # 3. Aplicar formatos
+        cursor.mergeCharFormat(char_fmt)
         cursor.mergeBlockFormat(block_fmt)
+        
+        cursor.endEditBlock()
+        
+        # 4. Limpiar selección y poner el cursor al final del bloque
+        cursor.clearSelection()
+        self.texto_redactar.setTextCursor(cursor)
 
     def _formato_alineacion(self, alineacion):
         cursor = self.texto_redactar.textCursor()
@@ -1378,11 +1486,36 @@ class BlogNetWindow(QMainWindow):
         
         idioma_publicar = next((i for i in IDIOMAS if self._t(i) == self.combo_idioma_publicar.currentText()), self.idioma_actual) if self.combo_idioma_publicar.currentText() != self._t("Automático") else self.idioma_actual
         
+        # Guardar la versión actual en el diccionario si es una traducción
+        if self.idioma_edicion_actual and self.idioma_edicion_actual != "original":
+            self.versiones_traduccion[self.idioma_edicion_actual] = {
+                "titulo": titulo,
+                "html": self.texto_redactar.toHtml(),
+                "texto": texto_plano
+            }
+            # Cargar el original de la BD para no sobrescribirlo
+            original_art = self.datos_db["mis_articulos"].get(articulo_id, {})
+            titulo_final = original_art.get("titulo", titulo)
+            contenido_original = original_art.get("contenido", {})
+            html_final = contenido_original.get("html", "")
+            texto_final = contenido_original.get("texto", "")
+            idioma_final = original_art.get("idioma", "Español")
+        else:
+            titulo_final = titulo
+            html_final = self.texto_redactar.toHtml()
+            texto_final = texto_plano
+            idioma_sel = self.combo_idioma_publicar.currentText()
+            if idioma_sel == self._t("Automático"):
+                idioma_final = self.idioma_actual
+            else:
+                idioma_final = next((i for i in IDIOMAS if self._t(i) == idioma_sel), self.idioma_actual)
+        
         # Datos inmutables que se firmarán
         datos_firma = {
-            "id": articulo_id, "titulo": titulo, "autor": self.network.local_id,
-            "etiquetas": lista_etiquetas, "tematica": categoria, "idioma": idioma_publicar,
-            "contenido_html": html_content
+            "id": articulo_id, "titulo": titulo_final, "autor": self.network.local_id,
+            "etiquetas": lista_etiquetas, "tematica": categoria, "idioma": idioma_final,
+            "contenido_html": html_final,
+            "versiones": self.versiones_traduccion
         }
         firma = self.network._firmar_mensaje(datos_firma)
         llave = self.network.llave_publica
@@ -1423,16 +1556,17 @@ class BlogNetWindow(QMainWindow):
             }
 
         anuncio = {
-            "id": articulo_id, "titulo": titulo, "etiquetas": lista_etiquetas,
+            "id": articulo_id, "titulo": titulo_final, "etiquetas": lista_etiquetas,
             "tematica": categoria, "autor": self.network.local_id,
             "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"),
             "autor_descripcion": self.datos_db["config"].get("mi_descripcion", ""),
             "autor_horario": self.datos_db["config"].get("mi_horario", ""),
             "autor_utc_offset": self.datos_db["config"].get("mi_utc_offset", 0.0),
-            "idioma": idioma_publicar,
+            "idioma": idioma_final,
             "likes": [], "respaldos": 0,
             "host": self.network.obtener_ip_local(), "port": self.network.obtener_puerto(),
-            "llave": llave, "firma": firma
+            "llave": llave, "firma": firma,
+            "versiones": self.versiones_traduccion
         }
         
         # Añadir campos de respuesta si aplica
@@ -1446,7 +1580,7 @@ class BlogNetWindow(QMainWindow):
         anuncio.update(datos_serie)
         
         art_completo = anuncio.copy()
-        art_completo["contenido"] = {"html": html_content, "texto": texto_plano, "imagenes": {}, "tags": {}}
+        art_completo["contenido"] = {"html": html_final, "texto": texto_final, "imagenes": {}, "tags": {}}
         
         self.datos_db["mis_articulos"][articulo_id] = art_completo
         
@@ -1510,7 +1644,18 @@ class BlogNetWindow(QMainWindow):
         self.btn_publicar.setText(self._t("Publicar artículo"))
         self.entrada_titulo_ui.clear()
         self.entrada_etiquetas_ui.clear()
-        self.entrada_serie_ui.clear() # <-- NUEVO
+        self.entrada_serie_ui.clear()
+        
+        # Reiniciar el combo de edición con el idioma original por defecto
+        self.versiones_traduccion = {}
+        self.idioma_edicion_actual = "original"
+        idioma_orig = self.combo_idioma_publicar.currentText()
+        self.combo_idioma_edicion.blockSignals(True)
+        self.combo_idioma_edicion.clear()
+        self.combo_idioma_edicion.addItem(f"{idioma_orig} ({self._t('Original')})", "original")
+        self.combo_idioma_edicion.setCurrentIndex(0)
+        self.combo_idioma_edicion.blockSignals(False)
+        
         self.texto_redactar.clear()
 
     def _preparar_respuesta(self):
@@ -1715,6 +1860,24 @@ class BlogNetWindow(QMainWindow):
         self.entrada_etiquetas_ui.setText(", ".join(art.get("etiquetas", [])))
         self.combo_categoria_redactar.setCurrentText(art.get("tematica", "cultura"))
         
+        idioma_orig = art.get("idioma", "Español")
+        if idioma_orig in IDIOMAS:
+            idx = IDIOMAS.index(idioma_orig) + 1
+            if idx < self.combo_idioma_publicar.count():
+                self.combo_idioma_publicar.setCurrentIndex(idx)
+        
+        self.versiones_traduccion = art.get("versiones", {}).copy()
+        self.idioma_edicion_actual = "original"
+        
+        self.combo_idioma_edicion.blockSignals(True)
+        self.combo_idioma_edicion.clear()
+        self.combo_idioma_edicion.addItem(f"{idioma_orig} ({self._t('Original')})", "original")
+        for cod in self.versiones_traduccion.keys():
+            nombre_nativo = MAPEO_IDIOMAS.get(cod, cod)
+            self.combo_idioma_edicion.addItem(nombre_nativo, cod)
+        self.combo_idioma_edicion.setCurrentIndex(0)
+        self.combo_idioma_edicion.blockSignals(False)
+        
         contenido = art.get("contenido", {})
         if "html" in contenido:
             self.texto_redactar.setHtml(contenido["html"])
@@ -1724,6 +1887,120 @@ class BlogNetWindow(QMainWindow):
 
         self.tabs.setCurrentWidget(self.tab_redactar)
         self.btn_publicar.setText(self._t("Guardar cambios"))
+
+    def _cambiar_idioma_edicion(self):
+        if not self.idioma_edicion_actual: 
+            self.idioma_edicion_actual = self.combo_idioma_edicion.currentData()
+            return
+        
+        nuevo_idioma = self.combo_idioma_edicion.currentData()
+        if not nuevo_idioma or nuevo_idioma == self.idioma_edicion_actual: return
+        
+        if self.idioma_edicion_actual != "original":
+            self.versiones_traduccion[self.idioma_edicion_actual] = {
+                "titulo": self.entrada_titulo_ui.text().strip(),
+                "html": self.texto_redactar.toHtml(),
+                "texto": self.texto_redactar.toPlainText()
+            }
+            
+        self.idioma_edicion_actual = nuevo_idioma
+        
+        if nuevo_idioma == "original":
+            if self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
+                art = self.datos_db["mis_articulos"][self.editando_id]
+                self.entrada_titulo_ui.setText(art.get("titulo", ""))
+                contenido = art.get("contenido", {})
+                self.texto_redactar.setHtml(contenido.get("html", ""))
+            else:
+                self.entrada_titulo_ui.clear()
+                self.texto_redactar.clear()
+        else:
+            trad = self.versiones_traduccion.get(nuevo_idioma, {})
+            self.entrada_titulo_ui.setText(trad.get("titulo", ""))
+            self.texto_redactar.setHtml(trad.get("html", ""))
+            
+        self._forzar_tamano_redactar()
+
+    def _cambiar_idioma_edicion(self):
+        if not self.idioma_edicion_actual: 
+            self.idioma_edicion_actual = self.combo_idioma_edicion.currentData()
+            return
+        
+        nuevo_idioma = self.combo_idioma_edicion.currentData()
+        if not nuevo_idioma or nuevo_idioma == self.idioma_edicion_actual: return
+        
+        if self.idioma_edicion_actual != "original":
+            self.versiones_traduccion[self.idioma_edicion_actual] = {
+                "titulo": self.entrada_titulo_ui.text().strip(),
+                "html": self.texto_redactar.toHtml(),
+                "texto": self.texto_redactar.toPlainText()
+            }
+            
+        self.idioma_edicion_actual = nuevo_idioma
+        
+        if nuevo_idioma == "original":
+            if self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
+                art = self.datos_db["mis_articulos"][self.editando_id]
+                self.entrada_titulo_ui.setText(art.get("titulo", ""))
+                contenido = art.get("contenido", {})
+                self.texto_redactar.setHtml(contenido.get("html", ""))
+            else:
+                self.entrada_titulo_ui.clear()
+                self.texto_redactar.clear()
+        else:
+            trad = self.versiones_traduccion.get(nuevo_idioma, {})
+            self.entrada_titulo_ui.setText(trad.get("titulo", ""))
+            self.texto_redactar.setHtml(trad.get("html", ""))
+            
+        self._forzar_tamano_redactar()
+
+    def _agregar_idioma_traduccion(self):
+        usados = [self.idioma_edicion_actual] + list(self.versiones_traduccion.keys())
+        if "original" in usados: usados.remove("original")
+        
+        idioma_orig = self.combo_idioma_publicar.currentText()
+        usados.append(idioma_orig)
+        
+        disponibles = [i for i in IDIOMAS if i not in usados]
+        
+        if not disponibles:
+            QMessageBox.information(self, "Info", "Ya has añadido todos los idiomas disponibles.")
+            return
+            
+        from PyQt6.QtWidgets import QInputDialog
+        idioma, ok = QInputDialog.getItem(self, self._t("Añadir traducción"), 
+                                          self._t("Selecciona el idioma:"), 
+                                          disponibles, 0, False)
+        if ok and idioma:
+            codigo = next((k for k, v in MAPEO_IDIOMAS.items() if self._t(v) == idioma or v == idioma), None)
+            if codigo:
+                nombre_nativo = MAPEO_IDIOMAS.get(codigo, codigo)
+                self.combo_idioma_edicion.addItem(nombre_nativo, codigo)
+                self.combo_idioma_edicion.setCurrentIndex(self.combo_idioma_edicion.count() - 1)
+
+    def _agregar_idioma_traduccion(self):
+        usados = [self.idioma_edicion_actual] + list(self.versiones_traduccion.keys())
+        if "original" in usados: usados.remove("original")
+        
+        idioma_orig = self.combo_idioma_publicar.currentText()
+        usados.append(idioma_orig)
+        
+        disponibles = [i for i in IDIOMAS if i not in usados]
+        
+        if not disponibles:
+            QMessageBox.information(self, "Info", "Ya has añadido todos los idiomas disponibles.")
+            return
+            
+        from PyQt6.QtWidgets import QInputDialog
+        idioma, ok = QInputDialog.getItem(self, self._t("Añadir traducción"), 
+                                          self._t("Selecciona el idioma:"), 
+                                          disponibles, 0, False)
+        if ok and idioma:
+            codigo = next((k for k, v in MAPEO_IDIOMAS.items() if self._t(v) == idioma or v == idioma), None)
+            if codigo:
+                nombre_nativo = MAPEO_IDIOMAS.get(codigo, codigo)
+                self.combo_idioma_edicion.addItem(nombre_nativo, codigo)
+                self.combo_idioma_edicion.setCurrentIndex(self.combo_idioma_edicion.count() - 1)
 
     def _borrar_mi_articulo(self, articulo_id):
         reply = QMessageBox.question(self, self._t("Borrar artículo"), 
@@ -3490,38 +3767,28 @@ class BlogNetWindow(QMainWindow):
                 QMessageBox.critical(self, self._t("Error"), f"{self._t('No se pudo importar')}:\n{e}")
 
     def mostrar_articulo_completo(self, art):
-        # Detener el temporizador porque el artículo llegó
         if hasattr(self, 'timer_busqueda') and self.timer_busqueda.isActive():
             self.timer_busqueda.stop()
-        # Lógica del contador de lecturas
         self.timer_lectura.stop()
         self.articulo_en_lectura = art
-        if art.get("autor") != self.network.local_id: # No contar mis propias lecturas
-            if self.network.local_id not in art.get("lecturas", []): # No contar si ya lo leí
+        if art.get("autor") != self.network.local_id:
+            if self.network.local_id not in art.get("lecturas", []):
                 texto_plano = art.get("contenido", {}).get("texto", "")
                 if not texto_plano and "html" in art.get("contenido", {}):
                     texto_plano = re.sub(r'<[^>]*>', '', art["contenido"]["html"])
-                
                 palabras = len(texto_plano.split())
-                # Velocidad de lectura promedio: 200 palabras por minuto.
-                # Tiempo mínimo para contar como leído: 50% del tiempo estimado.
                 minutos_estimados = palabras / 200
                 tiempo_minimo_ms = int((minutos_estimados * 60 * 1000) * 0.5)
-                
-                # Si el artículo es muy corto, al menos esperar 5 segundos
                 if tiempo_minimo_ms < 5000:
                     tiempo_minimo_ms = 5000
-                    
                 self.timer_lectura.start(tiempo_minimo_ms)
             
-        # NUEVO: Si el artículo no tiene contenido, buscar una copia local que sí lo tenga
         if not art.get("contenido"):
             art_con_contenido = next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == art["id"] and a.get("contenido")), None)
             if not art_con_contenido:
                 art_con_contenido = self.datos_db.get("mis_articulos", {}).get(art["id"])
             if not art_con_contenido:
                 art_con_contenido = self.datos_db.get("articulos_guardados", {}).get(art["id"])
-            
             if art_con_contenido:
                 art = art_con_contenido
                 
@@ -3529,27 +3796,21 @@ class BlogNetWindow(QMainWindow):
         self.lbl_titulo_lectura.setText(art.get("titulo", self._t("Sin título")))
         
         aid = art["id"]
-        # FILTRO DE SEGURIDAD: Limpiar etiquetas revocadas antes de mostrar
         revocadas = self.network.tags_revocadas.get(aid, []) if self.network else []
         if revocadas:
             art["etiquetas"] = [e for e in art.get("etiquetas", []) if e not in revocadas]
 
-        # Guardar en la base de datos
         for i, a in enumerate(self.datos_db["articulos_descubiertos"]):
             if a["id"] == aid:
-                # NUEVO: Preservar los contadores más altos para que no se borren
                 art["respaldos"] = max(art.get("respaldos", 0), a.get("respaldos", 0))
                 if len(a.get("likes", [])) > len(art.get("likes", [])):
                     art["likes"] = a["likes"]
-                    
                 self.datos_db["articulos_descubiertos"][i] = art
                 if self.db:
-                    self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", 
-                                           (aid, json.dumps(art, ensure_ascii=False)))
+                    self.db.cursor.execute("INSERT OR REPLACE INTO articulos_descubiertos (id, datos) VALUES (?, ?)", (aid, json.dumps(art, ensure_ascii=False)))
                     self.db.conn.commit()
                 break
                 
-        # NUEVO: Asegurar que la copia en guardados también esté actualizada
         if aid in self.datos_db.get("articulos_guardados", {}):
             self.datos_db["articulos_guardados"][aid]["respaldos"] = art.get("respaldos", 0)
             self.datos_db["articulos_guardados"][aid]["likes"] = art.get("likes", [])
@@ -3557,7 +3818,6 @@ class BlogNetWindow(QMainWindow):
                 self.db.guardar_articulo_guardado(self.datos_db["articulos_guardados"][aid])
         
         es_mio = art.get("autor") == self.network.local_id if self.network else False
-        
         if es_mio:
             self.btn_editar.show()
             self.btn_borrar.show()
@@ -3568,7 +3828,6 @@ class BlogNetWindow(QMainWindow):
             self.btn_respaldar.show()
             self.btn_responder.show()
 
-        # Mostrar botón de quitar etiqueta si estoy etiquetado (y no he revocado ya)
         mi_nombre = self.datos_db["config"].get("nombre_usuario", "").strip().lower()
         etiquetas_articulo = [e.strip().lower() for e in art.get("etiquetas", [])]
         if mi_nombre and mi_nombre in etiquetas_articulo:
@@ -3592,35 +3851,69 @@ class BlogNetWindow(QMainWindow):
         else:
             self.lbl_respaldos.hide()
 
-        contenido = art.get("contenido", {})
+        # --- GESTIÓN DE IDIOMAS ---
+        versiones = art.get("versiones", {})
+        idioma_original = art.get("idioma", "Español")
+        
+        if versiones:
+            self.btn_traducciones.setText(self._t("Traducciones"))
+            self.menu_traducciones.clear()
+            
+            if (not self.idioma_lectura_actual or (self.idioma_lectura_actual != "original" and self.idioma_lectura_actual not in versiones)):
+                idioma_local_nombre = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
+                if idioma_local_nombre == idioma_original:
+                    self.idioma_lectura_actual = "original"
+                elif self.idioma_actual in versiones:
+                    self.idioma_lectura_actual = self.idioma_actual
+                elif "en" in versiones:
+                    self.idioma_lectura_actual = "en"
+                else:
+                    self.idioma_lectura_actual = "original"
+
+            action_orig = self.menu_traducciones.addAction(idioma_original)
+            action_orig.triggered.connect(lambda checked: self._cambiar_idioma_lectura("original"))
+            
+            for cod in versiones.keys():
+                nombre_nativo = MAPEO_IDIOMAS.get(cod, cod)
+                action_trad = self.menu_traducciones.addAction(nombre_nativo)
+                action_trad.triggered.connect(lambda checked, c=cod: self._cambiar_idioma_lectura(c))
+                
+            self.btn_traducciones.show()
+        else:
+            self.btn_traducciones.hide()
+            self.idioma_lectura_actual = "original"
+
+        if self.idioma_lectura_actual and self.idioma_lectura_actual != "original" and self.idioma_lectura_actual in versiones:
+            self.lbl_titulo_lectura.setText(versiones[self.idioma_lectura_actual].get("titulo", "Sin título"))
+            contenido = {
+                "html": versiones[self.idioma_lectura_actual].get("html", ""),
+                "texto": versiones[self.idioma_lectura_actual].get("texto", "")
+            }
+        else:
+            self.lbl_titulo_lectura.setText(art.get("titulo", self._t("Sin título")))
+            contenido = art.get("contenido", {})
         
         autor_id = art.get("autor", "")
         autor_nombre = art.get("autor_nombre", self._t("Desconocido"))
         firma_html = f'<p style="text-align:left; margin-bottom:20px; font-size: 14px; color: gray;">{self._t("Por:")} <a href="author:{autor_id}" style="color:#005a9e; text-decoration:none; font-weight:bold;">{autor_nombre}</a></p>'
         
-        # NUEVO: Añadir enlace si es una respuesta
         respuesta_html = ""
         if art.get("respuesta_a"):
             id_original = art.get("respuesta_a")
             titulo_original = art.get("respuesta_a_titulo", "otro artículo")
             autor_original = art.get("respuesta_a_autor_nombre", "Desconocido")
             respuesta_html = f'<p style="text-align:left; font-size: 12px; color: #888; margin-bottom: 20px;">Este artículo es una respuesta a <a href="reply_to:{id_original}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{titulo_original}</a> de {autor_original}</p>'
-        # NUEVO: Lógica de la Serie
+            
         serie_html = ""
         if art.get("serie_nombre") and art.get("serie_parte"):
             serie_nombre = art["serie_nombre"]
             parte = art["serie_parte"]
-            # Buscar todos los artículos de la serie (en propios, guardados y descubiertos)
             todos_los_arts = list(self.datos_db["mis_articulos"].values()) + list(self.datos_db["articulos_guardados"].values()) + self.datos_db["articulos_descubiertos"]
             serie_arts = [a for a in todos_los_arts if a.get("serie_nombre") == serie_nombre and a.get("autor") == art.get("autor")]
-            
-            # Evitar duplicados por ID
             serie_arts = {a["id"]: a for a in serie_arts}.values()
             total = max([a.get("serie_parte", 1) for a in serie_arts]) if serie_arts else parte
 
             serie_html = f'<div style="background-color: #eef; border-left: 4px solid #005a9e; padding: 10px; margin-bottom: 20px;"><p style="margin:0; font-size: 14px; font-weight: bold; color: #005a9e;">📚 {self._t("Parte")} {parte} {self._t("de")} {total}: {serie_nombre}</p>'
-
-            # Buscar anterior y siguiente
             prev_id = next((a["id"] for a in serie_arts if a.get("serie_parte") == parte - 1), None)
             next_id = next((a["id"] for a in serie_arts if a.get("serie_parte") == parte + 1), None)
 
@@ -3628,7 +3921,6 @@ class BlogNetWindow(QMainWindow):
                 serie_html += f'<p style="margin: 5px 0 0 0;"><a href="serie:{prev_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {self._t("Volver a la parte anterior")}</a></p>'
             if next_id:
                 serie_html += f'<p style="margin: 5px 0 0 0; text-align:right;"><a href="serie:{next_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{self._t("Leer siguiente parte")} ▶</a></p>'
-            
             serie_html += '</div>'
 
         self.texto_lectura.clear()
@@ -3681,7 +3973,6 @@ class BlogNetWindow(QMainWindow):
         doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
         self.texto_lectura.document().setDefaultFont(doc_font)
         
-        # Estilos para los encabezados (h1 y h2) y párrafos
         self.texto_lectura.document().setDefaultStyleSheet("""
             h1 { font-size: 24pt; font-weight: bold; margin-top: 20px; margin-bottom: 10px; }
             h2 { font-size: 18pt; font-weight: bold; margin-top: 15px; margin-bottom: 8px; }
@@ -3692,6 +3983,11 @@ class BlogNetWindow(QMainWindow):
         cursor.clearSelection()
         cursor.movePosition(QTextCursor.MoveOperation.Start)
         self.texto_lectura.setTextCursor(cursor)
+
+    def _cambiar_idioma_lectura(self, codigo_idioma):
+        if not self.articulo_actual: return
+        self.idioma_lectura_actual = codigo_idioma
+        self.mostrar_articulo_completo(self.articulo_actual)
 
     def _abrir_desde_top(self, item):
         art = item.data(Qt.ItemDataRole.UserRole)

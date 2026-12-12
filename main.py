@@ -22,7 +22,7 @@ if __name__ == "__main__":
     # Redirigir errores de la librería a un archivo de log (para limpiar la terminal)
     log_path = os.path.join("blog_state", "blognet_errors.log")
     os.makedirs("blog_state", exist_ok=True)
-    sys.stderr = open(log_path, "a", encoding="utf-8")
+    #sys.stderr = open(log_path, "a", encoding="utf-8")
     
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
