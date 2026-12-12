@@ -901,20 +901,34 @@ class BlogNetWindow(QMainWindow):
     def _forzar_tamano_redactar(self):
         if not hasattr(self, 'texto_redactar'): return
         
-        # 1. Establecer fuente por defecto del documento
+        # 1. Forzar márgenes laterales idénticos a "Leyendo"
+        self.texto_redactar.setViewportMargins(100, 10, 100, 10)
+        
+        # 2. Fuente por defecto
         doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
         self.texto_redactar.document().setDefaultFont(doc_font)
         self.texto_redactar.setFont(doc_font)
-        
-        # 2. Aplicar formato a TODO el texto existente (sobreescribe los estilos del HTML)
+
+        # 3. Aplicar formato forzado a todo el texto (sobrescribe estilos HTML)
         cursor = self.texto_redactar.textCursor()
+        cursor.beginEditBlock() # Optimiza la aplicación
+        cursor.select(QTextCursor.SelectionType.Document)
+        
+        # Forzar tamaño de letra
         fmt = QTextCharFormat()
         fmt.setFontPointSize(self.tamano_fuente_lectura)
-        cursor.select(QTextCursor.SelectionType.Document)
-        cursor.mergeCharFormat(fmt)
+        fmt.setFontFamily("Helvetica")
+        cursor.setCharFormat(fmt) # <--- setCharFormat sobrescribe, mergeCharFormat no
         
-        # 3. Establecer el formato para el texto nuevo que se escriba
+        # Forzar espaciado de línea y márgenes (igual que en Leyendo)
+        block_fmt = QTextBlockFormat()
+        block_fmt.setLineHeight(100, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+        block_fmt.setTopMargin(0)
+        block_fmt.setBottomMargin(10)
+        cursor.setBlockFormat(block_fmt) # <--- setBlockFormat sobrescribe
+        
         cursor.clearSelection()
+        cursor.endEditBlock()
         self.texto_redactar.setTextCursor(cursor)
         self.texto_redactar.mergeCurrentCharFormat(fmt)
 
@@ -1117,7 +1131,7 @@ class BlogNetWindow(QMainWindow):
         # EL EDITOR
         self.texto_redactar = QTextEdit()
         self.texto_redactar.setAcceptRichText(True)
-        self.texto_redactar.setViewportMargins(20, 10, 20, 10) # Márgenes más ajustados
+        self.texto_redactar.setViewportMargins(100, 10, 100, 10)
         doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
         self.texto_redactar.document().setDefaultFont(doc_font)
         self.texto_redactar.setFont(doc_font)
