@@ -905,21 +905,13 @@ class BlogNetWindow(QMainWindow):
         
         doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
         self.texto_redactar.document().setDefaultFont(doc_font)
-        self.texto_redactar.setFont(doc_font)
-
-        # Estilos para los encabezados (h1 y h2) y párrafos
+        
+        # Forzamos el estilo de los encabezados y párrafos por CSS, sin tocar el HTML
         self.texto_redactar.document().setDefaultStyleSheet("""
             h1 { font-size: 24pt; font-weight: bold; margin-top: 20px; margin-bottom: 10px; }
             h2 { font-size: 18pt; font-weight: bold; margin-top: 15px; margin-bottom: 8px; }
-            p { margin-bottom: 10px; }
+            p { font-size: 16pt; margin-bottom: 10px; }
         """)
-        
-        # Solo aplicar tamaño al texto que se escriba a partir de ahora
-        cursor = self.texto_redactar.textCursor()
-        fmt = QTextCharFormat()
-        fmt.setFontPointSize(self.tamano_fuente_lectura)
-        fmt.setFontFamily("Helvetica")
-        self.texto_redactar.mergeCurrentCharFormat(fmt)
 
     def _registrar_lectura_completada(self):
         if not self.articulo_en_lectura:
@@ -1212,6 +1204,7 @@ class BlogNetWindow(QMainWindow):
         block_fmt = QTextBlockFormat()
         block_fmt.setAlignment(alineacion)
         cursor.mergeBlockFormat(block_fmt)
+        self.texto_redactar.setTextCursor(cursor)
 
     def _aplicar_formato_caracter(self, fmt):
         cursor = self.texto_redactar.textCursor()

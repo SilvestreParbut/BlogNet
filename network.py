@@ -290,14 +290,20 @@ class NetworkManager(QObject):
                 nombres_revocados = self.tags_revocadas[art["id"]]
                 art_a_enviar["etiquetas"] = [e for e in art_a_enviar.get("etiquetas", []) if e not in nombres_revocados]
             
-            # Si el artículo ya tiene firma (fue firmado por el autor original), la conservamos.
-            # Solo firmamos si el artículo no tiene firma (artículos viejos sin firmar).
             if not art_a_enviar.get("firma") or not art_a_enviar.get("llave"):
-                datos_firma = {
-                    "id": art_a_enviar["id"], "titulo": art_a_enviar["titulo"], "autor": art_a_enviar["autor"],
-                    "etiquetas": art_a_enviar.get("etiquetas", []), "tematica": art_a_enviar.get("tematica", ""),
-                    "idioma": art_a_enviar.get("idioma", ""), "contenido_html": art_a_enviar.get("contenido", {}).get("html", "")
-                }
+                if "versiones" in art_a_enviar and art_a_enviar["versiones"]:
+                    datos_firma = {
+                        "id": art_a_enviar["id"], "titulo": art_a_enviar["titulo"], "autor": art_a_enviar["autor"],
+                        "etiquetas": art_a_enviar.get("etiquetas", []), "tematica": art_a_enviar.get("tematica", ""),
+                        "idioma": art_a_enviar.get("idioma", ""), "contenido_html": art_a_enviar.get("contenido", {}).get("html", ""),
+                        "versiones": art_a_enviar.get("versiones", {})
+                    }
+                else:
+                    datos_firma = {
+                        "id": art_a_enviar["id"], "titulo": art_a_enviar["titulo"], "autor": art_a_enviar["autor"],
+                        "etiquetas": art_a_enviar.get("etiquetas", []), "tematica": art_a_enviar.get("tematica", ""),
+                        "idioma": art_a_enviar.get("idioma", ""), "contenido_html": art_a_enviar.get("contenido", {}).get("html", "")
+                    }
                 art_a_enviar["llave"] = self.llave_publica
                 art_a_enviar["firma"] = self._firmar_mensaje(datos_firma)
             art_a_enviar["es_respaldo"] = value.get("es_respaldo", False)
@@ -326,16 +332,29 @@ class NetworkManager(QObject):
     def _al_recibir_contenido(self, peer_id, value):
         if "llave" in value and "firma" in value:
             try:
+                # Intento 1: Formato nuevo (con versiones)
                 datos_firma = {
                     "id": value["id"], "titulo": value["titulo"], "autor": value["autor"],
                     "etiquetas": value.get("etiquetas", []), "tematica": value.get("tematica", ""),
-                    "idioma": value.get("idioma", ""), "contenido_html": value.get("contenido", {}).get("html", "")
+                    "idioma": value.get("idioma", ""), "contenido_html": value.get("contenido", {}).get("html", ""),
+                    "versiones": value.get("versiones", {})
                 }
                 vk = nacl.signing.VerifyKey(value["llave"], encoder=nacl.encoding.HexEncoder)
                 vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
             except Exception:
-                print(f"⚠️ Firma inválida en contenido de {peer_id[:8]}. Artículo rechazado.")
-                return
+                try:
+                    # Intento 2: Formato antiguo (sin versiones, compatible con nodos viejos)
+                    datos_firma_old = {
+                        "id": value["id"], "titulo": value["titulo"], "autor": value["autor"],
+                        "etiquetas": value.get("etiquetas", []), "tematica": value.get("tematica", ""),
+                        "idioma": value.get("idioma", ""), "contenido_html": value.get("contenido", {}).get("html", "")
+                    }
+                    vk = nacl.signing.VerifyKey(value["llave"], encoder=nacl.encoding.HexEncoder)
+                    vk.verify(json.dumps(datos_firma_old, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
+                    print(f"ℹ️ Artículo de {peer_id[:8]} verificado con firma antigua (compatible).")
+                except Exception:
+                    print(f"⚠️ Firma inválida en contenido de {peer_id[:8]}. Artículo rechazado.")
+                    return
         else:
             print(f"⚠️ Artículo sin firma de {peer_id[:8]}. Artículo rechazado.")
             return
