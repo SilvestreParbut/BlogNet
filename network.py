@@ -25,6 +25,7 @@ class NetworkManager(QObject):
         self.node = RatsNode(0, protocol="blog-p2p/1.0", data_dir=data_dir)
         self.local_id = None
         self.tags_revocadas = {}
+        self.lapidas_locales = set()
         
         # --- GENERACIÓN Y PERSISTENCIA DE LLAVES CRIPTOGRÁFICAS ---
         import os
@@ -81,6 +82,9 @@ class NetworkManager(QObject):
         self.node.on_json("tag_notification", self._al_recibir_tag_notification)
         self.node.on_json("collection_notification", self._al_recibir_notificacion_coleccion)
         self.node.on_json("tag_revoked", self._al_recibir_tag_revoked)
+        self.node.on_json("tag_revoked", self._al_recibir_tag_revoked)
+        self.node.on_json("lapida_directa", self._al_recibir_lapida_directa)
+        self.node.subscribe("blog:actividad", self._al_recibir_actividad)
         self.node.subscribe("blog:actividad", self._al_recibir_actividad)
             
     def _al_conectar_peer(self, peer_id):
@@ -88,7 +92,7 @@ class NetworkManager(QObject):
         try:
             # Enviamos nuestro catálogo y nuestras revocaciones
             self.node.send_json(peer_id, "sync_request", {
-                "lapidas": [], "is_reply": False, "tags_revocadas": self.tags_revocadas
+                "lapidas": list(self.lapidas_locales), "is_reply": False, "tags_revocadas": self.tags_revocadas
             })
         except Exception as e: 
             print(f"Error enviando sync: {e}")
@@ -96,6 +100,7 @@ class NetworkManager(QObject):
     def _al_recibir_sync_request(self, peer_id, value):
         lapidas_remotas = value.get("lapidas", []) if isinstance(value, dict) else []
         for aid in lapidas_remotas:
+            self.lapidas_locales.add(aid)
             self.articulo_borrado.emit(aid)
 
         # Recibir revocaciones del otro peer
@@ -118,7 +123,7 @@ class NetworkManager(QObject):
             respaldos = list(self.datos_db.get("articulos_guardados", {}).keys())
             
         respuesta = {
-            "catalogo": catalogo, "lapidas": [], "backups": respaldos,
+            "catalogo": catalogo, "lapidas": list(self.lapidas_locales), "backups": respaldos,
             "tags_revocadas": self.tags_revocadas
         }
         try:
@@ -126,7 +131,7 @@ class NetworkManager(QObject):
             es_respuesta = value.get("is_reply", False) if isinstance(value, dict) else False
             if not es_respuesta:
                 self.node.send_json(peer_id, "sync_request", {
-                    "lapidas": [], "is_reply": True, "backups": respaldos, "tags_revocadas": self.tags_revocadas
+                    "lapidas": list(self.lapidas_locales), "is_reply": True, "backups": respaldos, "tags_revocadas": self.tags_revocadas
                 })
         except: pass
 
@@ -214,6 +219,7 @@ class NetworkManager(QObject):
                     return
                 
                 # 3. Si no tenemos el artículo, confiamos en la firma y aceptamos la lápida
+                self.lapidas_locales.add(anuncio["id"])
                 self.articulo_borrado.emit(anuncio["id"])
             else:
                 # Los anuncios ligeros no tienen contenido, así que no podemos verificar su firma.
@@ -532,10 +538,21 @@ class NetworkManager(QObject):
             anuncio = datos_firma.copy()
             anuncio["llave"] = self.llave_publica
             anuncio["firma"] = self._firmar_mensaje(datos_firma)
+            
+            # 1. Guardar en la lista local de lápidas para futuras sincronizaciones
+            self.lapidas_locales.add(articulo_id)
+            
+            # 2. Publicar en pubsub (rápido para peers suscritos al tópico)
             try:
                 mes_actual = datetime.datetime.now().strftime("%Y-%m")
                 for tematica in TEMATICAS:
                     self.node.publish(f"blog:tematica:{tematica}:{mes_actual}", json.dumps(anuncio).encode())
+            except: pass
+            
+            # 3. Enviar directo a TODOS los peers conectados (garantía)
+            try:
+                for peer_id in self.node.peer_ids:
+                    self.node.send_json(peer_id, "lapida_directa", anuncio)
             except: pass
         threading.Thread(target=_enviar, daemon=True).start()
 
@@ -636,6 +653,38 @@ class NetworkManager(QObject):
             # Emitimos señal a la interfaz para que actualice
             self.nuevo_articulo_recibido.emit({"is_tag_revoked": True, "data": value})
 
+    def _al_recibir_lapida_directa(self, peer_id, value):
+        # Verificar firma
+        if "llave" not in value or "firma" not in value:
+            print(f"⚠️ Lápida directa sin firma de {peer_id[:8]}. Ignorada.")
+            return
+        try:
+            datos_firma = {"id": value["id"], "is_delete": True, "autor": value["autor"]}
+            vk = nacl.signing.VerifyKey(value["llave"], encoder=nacl.encoding.HexEncoder)
+            vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(value["firma"]))
+        except Exception:
+            print(f"⚠️ Firma inválida en lápida directa de {peer_id[:8]}. Ignorada.")
+            return
+        
+        articulo_id = value.get("id")
+        if not articulo_id:
+            return
+        
+        # Verificar autor si tenemos el artículo
+        autor_declarado = value.get("autor")
+        if self.datos_db:
+            art = self.datos_db.get("mis_articulos", {}).get(articulo_id)
+            if not art:
+                art = self.datos_db.get("articulos_guardados", {}).get(articulo_id)
+            if not art:
+                art = next((a for a in self.datos_db.get("articulos_descubiertos", []) if a["id"] == articulo_id), None)
+            if art and art.get("autor") != autor_declarado:
+                print(f"⚠️ Lápida directa con autor incorrecto para {articulo_id[:12]}. Ignorada.")
+                return
+        
+        self.lapidas_locales.add(articulo_id)
+        self.articulo_borrado.emit(articulo_id)
+
     def _al_recibir_actividad(self, peer_id, topic, data):
         try:
             msg = json.loads(data.decode())
@@ -692,7 +741,7 @@ class NetworkManager(QObject):
             try:
                 for peer_id in self.node.peer_ids:
                     self.node.send_json(peer_id, "sync_request", {
-                        "lapidas": [], "is_reply": False, "tags_revocadas": self.tags_revocadas
+                        "lapidas": list(self.lapidas_locales), "is_reply": False, "tags_revocadas": self.tags_revocadas
                     })
                 print("🔄 Sincronización manual solicitada a la red.")
             except Exception as e:

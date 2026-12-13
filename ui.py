@@ -8,6 +8,7 @@ from PyQt6.QtGui import QFont, QTextCursor, QTextCharFormat, QTextBlockFormat, Q
 from config import TEMATICAS, IDIOMAS, MAPEO_IDIOMAS
 from translations import TRADUCCIONES
 import time
+import os
 import base64
 import re
 import json
@@ -70,11 +71,28 @@ class ArticleCard(QFrame):
         except:
             fecha = self._t("Hace poco")
         
-        lbl_autor = QLabel(f"👤 {autor}  ·  {fecha}")
+        lbl_autor = QLabel(f"{autor}  ·  {fecha}")
         lbl_autor.setObjectName("lblAutorFecha")
         text_layout.addWidget(lbl_autor)
 
-        lbl_titulo = QLabel(art.get("titulo", self._t("Sin título")))
+        # --- LÓGICA DE TRADUCCIONES ---
+        versiones = art.get("versiones", {})
+        idioma_original = art.get("idioma", "Español")
+        idioma_ui_nombre = MAPEO_IDIOMAS.get(idioma, "Español")
+        
+        titulo_mostrar = art.get("titulo", self._t("Sin título"))
+        contenido_mostrar = full_art.get("contenido", {}) if full_art else {}
+        
+        if idioma_ui_nombre == idioma_original:
+            pass
+        elif idioma in versiones:
+            titulo_mostrar = versiones[idioma].get("titulo", titulo_mostrar)
+            contenido_mostrar = {"html": versiones[idioma].get("html", ""), "texto": versiones[idioma].get("texto", "")}
+        elif "en" in versiones:
+            titulo_mostrar = versiones["en"].get("titulo", titulo_mostrar)
+            contenido_mostrar = {"html": versiones["en"].get("html", ""), "texto": versiones["en"].get("texto", "")}
+
+        lbl_titulo = QLabel(titulo_mostrar)
         font_titulo = QFont("Helvetica", 18, QFont.Weight.Bold)
         lbl_titulo.setFont(font_titulo)
         lbl_titulo.setWordWrap(True)
@@ -82,17 +100,17 @@ class ArticleCard(QFrame):
         lbl_titulo.setObjectName("lblTituloCard")
         text_layout.addWidget(lbl_titulo)
 
-        # --- NUEVO: Snippet especial para respuestas ---
+        # --- SNIPPET ---
         if art.get("respuesta_a"):
-            snippet = f"↩️ {self._t('Artículo en respuesta a')} \"{art.get('respuesta_a_titulo', '')}\" {self._t('del autor')} \"{art.get('respuesta_a_autor_nombre', '')}\""
+            snippet = f">> {self._t('Artículo en respuesta a')} \"{art.get('respuesta_a_titulo', '')}\" {self._t('del autor')} \"{art.get('respuesta_a_autor_nombre', '')}\""
         else:
             snippet = self._t("Abre el artículo para leer más...")
-            if full_art and isinstance(full_art.get("contenido"), dict):
-                if "html" in full_art["contenido"]:
-                    html_limpio = re.sub(r'<style.*?</style>', '', full_art["contenido"]["html"], flags=re.DOTALL)
+            if contenido_mostrar and isinstance(contenido_mostrar, dict):
+                if "html" in contenido_mostrar:
+                    html_limpio = re.sub(r'<style.*?</style>', '', contenido_mostrar["html"], flags=re.DOTALL)
                     texto_completo = re.sub(r'<[^>]*>', '', html_limpio)
                 else:
-                    texto_completo = full_art["contenido"].get("texto", "")
+                    texto_completo = contenido_mostrar.get("texto", "")
                 texto_limpio = re.sub(r'\[IMG_\d+\]', '', texto_completo)
                 texto_limpio = " ".join(texto_limpio.split())
                 snippet = (texto_limpio[:180] + "...") if len(texto_limpio) > 180 else texto_limpio
@@ -102,8 +120,10 @@ class ArticleCard(QFrame):
         lbl_snippet.setWordWrap(True)
         text_layout.addWidget(lbl_snippet)
 
+        # --- MÉTRICAS ---
         likes = len(art.get("likes", []))
         respaldos = art.get("respaldos", 0)
+        lecturas = len(art.get("lecturas", []))
         idioma_art = art.get("idioma", "Español")
         
         etiquetas = ", ".join(art.get("etiquetas", []))
@@ -111,16 +131,16 @@ class ArticleCard(QFrame):
         texto_meta = f"{self._t('Categoría:')} {cat_traducida}"
         if etiquetas:
             texto_meta += f"   |   {self._t('Etiquetas:')} {etiquetas}"
-        lecturas = len(art.get("lecturas", []))
-        texto_meta += f"   |   ★ {likes}   🖫 {respaldos} {self._t('respaldos')}"
-        texto_meta += f"   |   📖 {lecturas} {self._t('lecturas')}"
-        # NUEVO: Añadir contador de respuestas si tiene
+        
+        texto_meta += f"   |   ★ {likes}   |   {self._t('Respaldos:')} {respaldos}"
+        texto_meta += f"   |   {self._t('Lecturas:')} {lecturas}"
+        
         if respuestas_count > 0:
-            texto_meta += f"   |   💬 {respuestas_count} {self._t('respuestas')}"
-        versiones = art.get("versiones", {})
+            texto_meta += f"   |   {self._t('Respuestas:')} {respuestas_count}"
+            
         if versiones:
             nombres_idiomas = [idioma_art] + [MAPEO_IDIOMAS.get(cod, cod) for cod in versiones.keys()]
-            nombres_idiomas = list(dict.fromkeys(nombres_idiomas)) # Evitar duplicados
+            nombres_idiomas = list(dict.fromkeys(nombres_idiomas))
             texto_meta += f"   |   {self._t('Idiomas:')} {', '.join(nombres_idiomas)}"
         else:
             texto_meta += f"   |   {self._t('Idioma:')} {idioma_art}"
@@ -131,6 +151,7 @@ class ArticleCard(QFrame):
 
         layout.addLayout(text_layout, stretch=1)
 
+        # --- IMAGEN ---
         imagen_b64 = None
         if full_art and isinstance(full_art.get("contenido"), dict):
             if "html" in full_art["contenido"]:
@@ -164,6 +185,24 @@ class ArticleCard(QFrame):
             self.clicked.emit(self.art)
         super().mousePressEvent(event)
 
+class CustomArticleEditor(QTextEdit):
+    def insertFromMimeData(self, source):
+        if source.hasHtml():
+            html = source.html()
+            # 1. Eliminar font-family (tipografía)
+            html = re.sub(r'font-family\s*:\s*[^;"]+;?', '', html)
+            # 2. Eliminar font-size (tamaño de fuente)
+            html = re.sub(r'font-size\s*:\s*[^;"]+;?', '', html)
+            # 3. Eliminar etiquetas <font face="..."> que algunos editores usan
+            html = re.sub(r'<font[^>]*>', '', html)
+            html = html.replace('</font>', '')
+            # 4. Limpiar atributos style vacíos
+            html = re.sub(r'style\s*=\s*""', '', html)
+            
+            self.insertHtml(html)
+        else:
+            self.insertPlainText(source.text())
+
 class BlogNetWindow(QMainWindow):
     def __init__(self, db, datos_db, network=None):
         super().__init__()
@@ -180,20 +219,22 @@ class BlogNetWindow(QMainWindow):
         
         self.articulo_actual = None
         self.idioma_lectura_actual = "original"
+        self.idioma_edicion_actual = "original"
         self.tamano_fuente_lectura = 16
         self.filtro_categoria_actual = "Todas"
         self.filtro_idioma_actual = "Todos los idiomas"
         self.filtro_etiqueta_actual = ""
         self.editando_id = None
-        self.editando_id = None
         self.coleccion_actual = None
         self.respondiendo_a = None
+        self.versiones_traduccion = {}
         # Temporizador para medir el tiempo de lectura
         from PyQt6.QtCore import QTimer
         self.timer_lectura = QTimer(self)
         self.timer_lectura.setSingleShot(True)
         self.timer_lectura.timeout.connect(self._registrar_lectura_completada)
         self.articulo_en_lectura = None
+        self._esperando_origen_borrado = False
         self.indice_coleccion = 0
         # Timer para restaurar el título de "Leyendo" después de una descarga masiva
         from PyQt6.QtCore import QTimer
@@ -316,6 +357,7 @@ class BlogNetWindow(QMainWindow):
                 QLabel#lblTituloCard {{ color: #ffffff; }}
                 QLabel#lblSnippet {{ color: #bbb; font-style: italic; font-size: 14px; }}
                 QLabel#lblMetricas {{ color: #b0b0b0; font-size: 11px; margin-top: 5px; }}
+                QLabel#lblContadorPalabras {{ color: #ffffff; font-style: italic; font-size: 12px; padding: 4px; }}
                 QLabel#lblTituloLectura {{ font-size: 22px; font-weight: bold; color: #ffffff; margin-bottom: 5px; }}
                 QLabel#lblRespaldos {{ color: #4caf50; font-weight: bold; font-size: 11px; border: 1px solid #4caf50; border-radius: 4px; padding: 2px 6px; }}
                 QTextEdit {{ background: #1e1e1e; color: #e0e0e0; border: 1px solid #444; border-radius: 8px; }}
@@ -351,6 +393,7 @@ class BlogNetWindow(QMainWindow):
                 QLabel#lblTituloCard {{ color: #000; }}
                 QLabel#lblSnippet {{ color: #444; font-style: italic; font-size: 14px; }}
                 QLabel#lblMetricas {{ color: #555555; font-size: 11px; margin-top: 5px; }}
+                QLabel#lblContadorPalabras {{ color: #000000; font-style: italic; font-size: 12px; padding: 4px; }}
                 QLabel#lblTituloLectura {{ font-size: 22px; font-weight: bold; color: #000; margin-bottom: 5px; }}
                 QLabel#lblRespaldos {{ color: #2e7d32; font-weight: bold; font-size: 11px; border: 1px solid #2e7d32; border-radius: 4px; padding: 2px 6px; }}
                 QTextEdit {{ background: #ffffff; color: #111; border: none; border-radius: 8px; }}
@@ -556,24 +599,52 @@ class BlogNetWindow(QMainWindow):
         dialog.exec()
 
     def _renderizar_panel_derecho(self):
-        # Limpiar el layout
-        for i in reversed(range(self.widgets_layout.count())):
-            widget = self.widgets_layout.itemAt(i).widget()
-            if widget is not None:
-                widget.deleteLater()
-                
+        # Limpieza profunda: eliminar widgets y layouts
+        while self.widgets_layout.count():
+            item = self.widgets_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+            elif item.layout():
+                # Eliminar layouts hijos recursivamente
+                while item.layout().count():
+                    child = item.layout().takeAt(0)
+                    if child.widget():
+                        child.widget().deleteLater()
+                    elif child.layout():
+                        while child.layout().count():
+                            sub = child.layout().takeAt(0)
+                            if sub.widget(): sub.widget().deleteLater()
+        
         activos = self.datos_db["config"].get("widgets_panel", ["articulos", "temas", "conversaciones"])
         
         # Orden de visualización
         if "articulos" in activos:
-            self.widgets_layout.addWidget(QLabel(self._t("<b>⭐ Artículos más valorados</b>")))
+            layout_art = QHBoxLayout()
+            icon_art = QLabel()
+            icon_art.setPixmap(qta.icon('fa5s.star', color='#D4AF37').pixmap(16, 16))
+            layout_art.addWidget(icon_art)
+            lbl_art = QLabel(self._t("Artículos más valorados"))
+            lbl_art.setStyleSheet("font-weight: bold;")
+            layout_art.addWidget(lbl_art)
+            layout_art.addStretch()
+            self.widgets_layout.addLayout(layout_art)
+            
             self.lista_top_articulos = QListWidget()
             self.lista_top_articulos.itemDoubleClicked.connect(self._abrir_desde_top)
             self.widgets_layout.addWidget(self.lista_top_articulos, stretch=1)
             self._actualizar_top_articulos()
             
         if "temas" in activos:
-            self.widgets_layout.addWidget(QLabel(self._t("<b>🔥 Temas populares</b>")))
+            layout_tem = QHBoxLayout()
+            icon_tem = QLabel()
+            icon_tem.setPixmap(qta.icon('fa5s.fire', color='#d9534f').pixmap(16, 16))
+            layout_tem.addWidget(icon_tem)
+            lbl_tem = QLabel(self._t("Temas populares"))
+            lbl_tem.setStyleSheet("font-weight: bold;")
+            layout_tem.addWidget(lbl_tem)
+            layout_tem.addStretch()
+            self.widgets_layout.addLayout(layout_tem)
+            
             self.combo_tiempo_temas = QComboBox()
             self.combo_tiempo_temas.addItems([self._t("Hoy"), self._t("Esta semana"), self._t("Este mes")])
             self.combo_tiempo_temas.setCurrentIndex(1)
@@ -585,7 +656,16 @@ class BlogNetWindow(QMainWindow):
             self._actualizar_temas_populares()
             
         if "autores" in activos:
-            self.widgets_layout.addWidget(QLabel(self._t("<b>👤 Autores destacados</b>")))
+            layout_aut = QHBoxLayout()
+            icon_aut = QLabel()
+            icon_aut.setPixmap(qta.icon('fa5s.user', color='#005a9e').pixmap(16, 16))
+            layout_aut.addWidget(icon_aut)
+            lbl_aut = QLabel(self._t("Autores destacados"))
+            lbl_aut.setStyleSheet("font-weight: bold;")
+            layout_aut.addWidget(lbl_aut)
+            layout_aut.addStretch()
+            self.widgets_layout.addLayout(layout_aut)
+            
             self.combo_filtro_autores = QComboBox()
             self.combo_filtro_autores.addItems([self._t("Reputación global"), self._t("En ascenso")])
             self.combo_filtro_autores.currentTextChanged.connect(self._actualizar_top_autores)
@@ -596,14 +676,32 @@ class BlogNetWindow(QMainWindow):
             self._actualizar_top_autores()
             
         if "colecciones" in activos:
-            self.widgets_layout.addWidget(QLabel(self._t("<b>📚 Colecciones destacadas</b>")))
+            layout_col = QHBoxLayout()
+            icon_col = QLabel()
+            icon_col.setPixmap(qta.icon('fa5s.book', color='#4caf50').pixmap(16, 16))
+            layout_col.addWidget(icon_col)
+            lbl_col = QLabel(self._t("Colecciones destacadas"))
+            lbl_col.setStyleSheet("font-weight: bold;")
+            layout_col.addWidget(lbl_col)
+            layout_col.addStretch()
+            self.widgets_layout.addLayout(layout_col)
+            
             self.lista_colecciones_destacadas = QListWidget()
             self.lista_colecciones_destacadas.itemDoubleClicked.connect(lambda item: self._abrir_coleccion(item.data(Qt.ItemDataRole.UserRole)))
             self.widgets_layout.addWidget(self.lista_colecciones_destacadas, stretch=1)
             self._actualizar_colecciones_destacadas()
             
         if "conversaciones" in activos:
-            self.widgets_layout.addWidget(QLabel(self._t("<b>💬 Conversaciones</b>")))
+            layout_con = QHBoxLayout()
+            icon_con = QLabel()
+            icon_con.setPixmap(qta.icon('fa5s.comments', color='#005a9e').pixmap(16, 16))
+            layout_con.addWidget(icon_con)
+            lbl_con = QLabel(self._t("Conversaciones"))
+            lbl_con.setStyleSheet("font-weight: bold;")
+            layout_con.addWidget(lbl_con)
+            layout_con.addStretch()
+            self.widgets_layout.addLayout(layout_con)
+            
             self.lista_conversaciones = QListWidget()
             self.lista_conversaciones.itemDoubleClicked.connect(self._abrir_conversacion_desde_panel)
             self.widgets_layout.addWidget(self.lista_conversaciones, stretch=1)
@@ -669,7 +767,10 @@ class BlogNetWindow(QMainWindow):
                 respuestas_por_padre[padre].append(art["id"])
         
         # Buscar todas las raíces (artículos sin respuesta_a que tengan al menos una respuesta)
+        lapidas = self.network.lapidas_locales if self.network else set()
         for art in self.datos_db["articulos_descubiertos"]:
+            if art["id"] in lapidas:
+                continue  # La raíz fue borrada, no la mostramos como conversación
             if not art.get("respuesta_a") and art["id"] in respuestas_por_padre:
                 # Recolectar todos los IDs de la conversación en orden (raíz -> respuestas -> respuestas de respuestas)
                 ids_conversacion = []
@@ -937,13 +1038,14 @@ class BlogNetWindow(QMainWindow):
         
         self.texto_redactar.setViewportMargins(100, 10, 100, 10)
         
-        doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
+        doc_font = QFont("Lora", self.tamano_fuente_lectura)
         self.texto_redactar.document().setDefaultFont(doc_font)
         
         # Forzamos el estilo de los encabezados y párrafos por CSS, sin tocar el HTML
         self.texto_redactar.document().setDefaultStyleSheet("""
-            h1 { font-size: 24pt; font-weight: bold; margin-top: 20px; margin-bottom: 10px; }
-            h2 { font-size: 18pt; font-weight: bold; margin-top: 15px; margin-bottom: 8px; }
+            body, p, div { font-family: Lora; }
+            h1 { font-size: 24pt; font-weight: bold; font-family: Lora; margin-top: 20px; margin-bottom: 10px; }
+            h2 { font-size: 18pt; font-weight: bold; font-family: Lora; margin-top: 15px; margin-bottom: 8px; }
             p { font-size: 16pt; margin-bottom: 10px; }
         """)
 
@@ -1051,7 +1153,8 @@ class BlogNetWindow(QMainWindow):
             self._actualizar_barra_espacio()
 
     def _abrir_articulo_desde_lista(self, item):
-        self.coleccion_actual = None # <--- ESTO LIMPIA EL MODO COLECCIÓN
+        self.coleccion_actual = None
+        self.idioma_lectura_actual = None
         art = item.data(Qt.ItemDataRole.UserRole)
         if art and "id" in art:
             aid = art["id"]
@@ -1126,6 +1229,9 @@ class BlogNetWindow(QMainWindow):
         self.btn_publicar.setStyleSheet("background-color: #005a9e; color: white; font-weight: bold; padding: 10px; border-radius: 4px;")
         self.btn_publicar.clicked.connect(self._publicar_articulo_ui)
         layout_izq.addWidget(self.btn_publicar)
+        self.lbl_contador_palabras = QLabel(self._t("Palabras: 0  ·  Caracteres: 0"))
+        self.lbl_contador_palabras.setObjectName("lblContadorPalabras")
+        layout_izq.addWidget(self.lbl_contador_palabras)
 
         layout_principal.addWidget(panel_izq)
 
@@ -1143,9 +1249,12 @@ class BlogNetWindow(QMainWindow):
         self.texto_redactar = CustomArticleEditor()
         self.texto_redactar.setAcceptRichText(True)
         self.texto_redactar.setViewportMargins(100, 10, 100, 10)
-        doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
+        doc_font = QFont("Lora", self.tamano_fuente_lectura)
         self.texto_redactar.document().setDefaultFont(doc_font)
         self.texto_redactar.setFont(doc_font)
+        self.texto_redactar.cursorPositionChanged.connect(self._actualizar_selector_fuente)
+        self.texto_redactar.selectionChanged.connect(self._actualizar_selector_fuente)
+        self.texto_redactar.textChanged.connect(self._actualizar_contador_palabras)
 
         def crear_btn(icono_qta, tooltip, funcion):
             btn = QPushButton()
@@ -1177,6 +1286,24 @@ class BlogNetWindow(QMainWindow):
         toolbar_layout.addWidget(crear_btn('fa5s.align-justify', self._t("Justificar"), lambda: self._formato_alineacion(Qt.AlignmentFlag.AlignJustify)))
         toolbar_layout.addSpacing(10)
         
+        # Botón de interlineado (con menú desplegable)
+        self.btn_interlineado = QPushButton()
+        self.btn_interlineado.setIcon(qta.icon('fa5s.text-height', color='black' if not self.is_dark_mode else 'white'))
+        self.btn_interlineado.setToolTip(self._t("Interlineado"))
+        self.btn_interlineado.setFixedSize(32, 32)
+        self.btn_interlineado.setProperty("qta_icon", 'fa5s.text-height')
+        self.menu_interlineado = QMenu(self)
+        for _label, _val in [("1.0", 1.0), ("1.15", 1.15), ("1.5", 1.5), ("2.0", 2.0)]:
+            _act = self.menu_interlineado.addAction(_label)
+            _act.triggered.connect(lambda checked, v=_val: self._formato_interlineado(v))
+        self.btn_interlineado.setMenu(self.menu_interlineado)
+        self.botones_toolbar.append(self.btn_interlineado)
+        toolbar_layout.addWidget(self.btn_interlineado)
+        
+        # Botón de limpiar formato (goma de borrar)
+        toolbar_layout.addWidget(crear_btn('fa5s.eraser', self._t("Limpiar formato"), self._limpiar_formato))
+        toolbar_layout.addSpacing(10)
+        
         # Botón de imagen
         toolbar_layout.addWidget(crear_btn('fa5s.image', self._t("Insertar Imagen"), self._insertar_imagen_redactar))
         toolbar_layout.addSpacing(10)
@@ -1185,7 +1312,7 @@ class BlogNetWindow(QMainWindow):
         toolbar_layout.addSpacing(10)
         
         self.combo_fuente_articulo = QComboBox()
-        self.combo_fuente_articulo.addItems(["Inter", "Lora"])
+        self.combo_fuente_articulo.addItems(["Lora", "Inter"])
         self.combo_fuente_articulo.setFixedWidth(120)
         self.combo_fuente_articulo.currentIndexChanged.connect(self._aplicar_fuente_articulo)
         toolbar_layout.addWidget(self.combo_fuente_articulo)
@@ -1216,6 +1343,47 @@ class BlogNetWindow(QMainWindow):
         layout_der.addWidget(self.texto_redactar)
 
         layout_principal.addWidget(panel_der, stretch=1)
+
+    def _actualizar_contador_palabras(self):
+        if not hasattr(self, 'lbl_contador_palabras'): return
+        texto = self.texto_redactar.toPlainText()
+        palabras = len(texto.split())
+        caracteres = len(texto)
+        self.lbl_contador_palabras.setText(
+            f"{self._t('Palabras:')} {palabras}  ·  {self._t('Caracteres:')} {caracteres}"
+        )
+
+    def _actualizar_selector_fuente(self):
+        if not hasattr(self, 'combo_tamano_articulo'): return
+        cursor = self.texto_redactar.textCursor()
+        
+        # Si hay selección, leer el formato del texto seleccionado
+        # Si no, leer el formato en la posición del cursor
+        if cursor.hasSelection():
+            temp = QTextCursor(cursor)
+            temp.setPosition(cursor.selectionEnd())
+            fmt = temp.charFormat()
+        else:
+            fmt = cursor.charFormat()
+        
+        tamano = int(fmt.fontPointSize())
+        if tamano <= 0:
+            # El texto no tiene tamaño explícito: usar el tamaño por defecto del documento
+            tamano = self.texto_redactar.document().defaultFont().pointSize()
+            if tamano <= 0:
+                tamano = 16
+        
+        self.combo_tamano_articulo.blockSignals(True)
+        idx = self.combo_tamano_articulo.findText(str(tamano))
+        if idx >= 0:
+            self.combo_tamano_articulo.setCurrentIndex(idx)
+        else:
+            self.combo_tamano_articulo.setCurrentText(str(tamano))
+        self.combo_tamano_articulo.blockSignals(False)
+        
+        # Resetear el "formato actual" para que al escribir se use el formato del lugar donde está el cursor
+        if not cursor.hasSelection():
+            self.texto_redactar.setCurrentCharFormat(fmt)
 
     def _cambiar_idioma_edicion(self):
         if not self.idioma_edicion_actual: 
@@ -1253,7 +1421,7 @@ class BlogNetWindow(QMainWindow):
         self._forzar_tamano_redactar()
 
     def _agregar_idioma_traduccion(self):
-        usados = [self.idioma_edicion_actual] + list(self.versiones_traduccion.keys())
+        usados = [getattr(self, 'idioma_edicion_actual', 'original')] + list(getattr(self, 'versiones_traduccion', {}).keys())
         if "original" in usados: usados.remove("original")
         
         idioma_orig = self.combo_idioma_publicar.currentText()
@@ -1322,26 +1490,29 @@ class BlogNetWindow(QMainWindow):
         # 1. Seleccionar todo el bloque actual
         cursor.select(QTextCursor.SelectionType.BlockUnderCursor)
         
-        # 2. Aplicar tamaño y negrita según el nivel
+        # 2. Limpiar formato previo del bloque (evita que h1 quede pegado a h2)
+        cursor.setCharFormat(QTextCharFormat())
+        cursor.setBlockFormat(QTextBlockFormat())
+        
+        # 3. Aplicar nuevo formato
         char_fmt = QTextCharFormat()
+        block_fmt = QTextBlockFormat()
         if nivel == 1:
             char_fmt.setFontPointSize(24)
             char_fmt.setFontWeight(QFont.Weight.Bold)
-            block_fmt = QTextBlockFormat()
             block_fmt.setHeadingLevel(1)
         else:
             char_fmt.setFontPointSize(18)
             char_fmt.setFontWeight(QFont.Weight.Bold)
-            block_fmt = QTextBlockFormat()
             block_fmt.setHeadingLevel(2)
             
-        # 3. Aplicar formatos
+        # 4. Aplicar formatos
         cursor.mergeCharFormat(char_fmt)
         cursor.mergeBlockFormat(block_fmt)
         
         cursor.endEditBlock()
         
-        # 4. Limpiar selección y poner el cursor al final del bloque
+        # 5. Limpiar selección y poner el cursor al final del bloque
         cursor.clearSelection()
         self.texto_redactar.setTextCursor(cursor)
 
@@ -1355,10 +1526,8 @@ class BlogNetWindow(QMainWindow):
             tamano = 16
             
         fmt = QTextCharFormat()
-        if fuente != "Predeterminada":
-            fmt.setFontFamily(fuente)
-        else:
-            fmt.setFontFamily("Helvetica") # Tu fuente por defecto
+        fmt.setFontFamily(fuente)  # "Lora" o "Inter"
+        fmt.setFontPointSize(tamano)
             
         fmt.setFontPointSize(tamano)
         
@@ -1374,6 +1543,47 @@ class BlogNetWindow(QMainWindow):
         block_fmt = QTextBlockFormat()
         block_fmt.setAlignment(alineacion)
         cursor.mergeBlockFormat(block_fmt)
+        self.texto_redactar.setTextCursor(cursor)
+
+    def _formato_interlineado(self, multiplicador):
+        cursor = self.texto_redactar.textCursor()
+        cursor.beginEditBlock()
+        if not cursor.hasSelection():
+            cursor.select(QTextCursor.SelectionType.BlockUnderCursor)
+        bfmt = QTextBlockFormat()
+        bfmt.setLineHeight(int(multiplicador * 100), 1)  # 1 = ProportionalHeight
+        cursor.mergeBlockFormat(bfmt)
+        cursor.endEditBlock()
+        self.texto_redactar.setTextCursor(cursor)
+
+    def _limpiar_formato(self):
+        cursor = self.texto_redactar.textCursor()
+        if not cursor.hasSelection():
+            QMessageBox.information(
+                self, self._t("Limpiar formato"),
+                self._t("Selecciona primero el texto que quieres limpiar.")
+            )
+            return
+        
+        cursor.beginEditBlock()
+        
+        fuente_defecto = self.texto_redactar.document().defaultFont()
+        
+        fmt = QTextCharFormat()
+        fmt.setFontFamily(fuente_defecto.family())
+        fmt.setFontPointSize(fuente_defecto.pointSize())
+        fmt.setFontWeight(QFont.Weight.Normal)
+        fmt.setFontItalic(False)
+        fmt.setFontUnderline(False)
+        cursor.setCharFormat(fmt)
+        
+        bfmt = QTextBlockFormat()
+        bfmt.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        bfmt.setHeadingLevel(0)
+        bfmt.setLineHeight(100, 1)  # interlineado normal
+        cursor.setBlockFormat(bfmt)
+        
+        cursor.endEditBlock()
         self.texto_redactar.setTextCursor(cursor)
 
     def _aplicar_formato_caracter(self, fmt):
@@ -1471,6 +1681,8 @@ class BlogNetWindow(QMainWindow):
         dialog.show()
 
     def _publicar_articulo_ui(self):
+        if not hasattr(self, 'versiones_traduccion'):
+            self.versiones_traduccion = {}
         titulo = self.entrada_titulo_ui.text().strip()
         etiquetas_raw = self.entrada_etiquetas_ui.text().strip()
         
@@ -1549,7 +1761,7 @@ class BlogNetWindow(QMainWindow):
         idioma_publicar = next((i for i in IDIOMAS if self._t(i) == self.combo_idioma_publicar.currentText()), self.idioma_actual) if self.combo_idioma_publicar.currentText() != self._t("Automático") else self.idioma_actual
         
         # Guardar la versión actual en el diccionario si es una traducción
-        if self.idioma_edicion_actual and self.idioma_edicion_actual != "original":
+        if getattr(self, 'idioma_edicion_actual', 'original') != "original":
             self.versiones_traduccion[self.idioma_edicion_actual] = {
                 "titulo": titulo,
                 "html": self.texto_redactar.toHtml(),
@@ -1820,6 +2032,22 @@ class BlogNetWindow(QMainWindow):
         layout_principal.addWidget(panel_der, stretch=2)
 
     def _cambiar_idioma_ui(self):
+        import traceback
+        try:
+            self._cambiar_idioma_ui_interno()
+        except Exception as e:
+            # En Windows, cualquier excepción no capturada cierra la app.
+            # La capturamos y la escribimos en un log para diagnóstico.
+            log_path = os.path.join("blog_state", "blognet_errors.log")
+            os.makedirs("blog_state", exist_ok=True)
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(f"\n=== Error cambiando idioma UI ({e}) ===\n")
+                f.write(traceback.format_exc())
+                f.write("\n")
+            QMessageBox.warning(self, "Error al cambiar idioma", 
+                f"No se pudo cambiar el idioma:\n{e}\n\nSe ha guardado el detalle en blog_state/blognet_errors.log")
+
+    def _cambiar_idioma_ui_interno(self):
         if not hasattr(self, 'combo_idioma_ui'): return
         
         nuevo_codigo = self.combo_idioma_ui.currentData()
@@ -1881,10 +2109,8 @@ class BlogNetWindow(QMainWindow):
             self.combo_idioma_publicar.addItem(self._t(i))
         self.combo_idioma_publicar.blockSignals(False)
 
-        self.combo_tiempo_autores.blockSignals(True)
-        self.combo_tiempo_autores.clear()
-        self.combo_tiempo_autores.addItems([self._t("Este mes"), self._t("Esta semana"), self._t("Hoy")])
-        self.combo_tiempo_autores.blockSignals(False)
+        # NUEVO: Refrescar el panel derecho dinámico
+        self._renderizar_panel_derecho()
 
         # 4. Actualizar pestañas
         self.tabs.setTabText(0, self._t("Descubrir"))
@@ -1951,7 +2177,7 @@ class BlogNetWindow(QMainWindow):
         self.btn_publicar.setText(self._t("Guardar cambios"))
 
     def _cambiar_idioma_edicion(self):
-        if not self.idioma_edicion_actual: 
+        if not getattr(self, 'idioma_edicion_actual', None): 
             self.idioma_edicion_actual = self.combo_idioma_edicion.currentData()
             return
         
@@ -2578,7 +2804,6 @@ class BlogNetWindow(QMainWindow):
 
     def _poblar_listas_laterales(self):
         self.lista_autores_ui.clear()
-        self.lista_autores_ui.clear()
         for autor_id in self.datos_db["config"].get("autores_seguidos", []):
             nombre = self._t("Desconocido")
             if autor_id in self.datos_db["perfiles_autores"]:
@@ -2596,7 +2821,11 @@ class BlogNetWindow(QMainWindow):
 
         self.lista_recientes_ui.clear()
         seguidos = set(self.datos_db["config"].get("autores_seguidos", []))
+        lapidas = self.network.lapidas_locales if self.network else set()
         for art in self.datos_db["articulos_descubiertos"]:
+            # Ignorar artículos que el autor ya borró (aunque hayan "revivido" por un sync)
+            if art.get("id") in lapidas:
+                continue
             if art.get("autor") in seguidos:
                 item = QListWidgetItem(f"📄 {art.get('titulo', 'Sin título')}")
                 item.setData(Qt.ItemDataRole.UserRole, art)
@@ -3307,6 +3536,7 @@ class BlogNetWindow(QMainWindow):
             
         # 3. Actualizar la interfaz
         self._cargar_datos_en_ui()
+        self._poblar_listas_laterales()  # <-- NUEVO: Actualizar "Recientes de seguidos"
         self.actualizar_paginacion()
         
         # 4. Si estábamos leyendo el artículo borrado, limpiamos la pantalla
@@ -3386,8 +3616,10 @@ class BlogNetWindow(QMainWindow):
         self.actualizar_paginacion()
 
     def abrir_articulo(self, art):
+        self._esperando_origen_borrado = False
         self.autor_perfil_actual = None
         self.coleccion_actual = None
+        self.idioma_lectura_actual = None  # <-- NUEVO: Forzar a elegir el idioma de la interfaz
         aid = art["id"]
         self.articulo_actual = art
         self.tabs.setCurrentWidget(self.tab_leyendo)
@@ -3424,8 +3656,22 @@ class BlogNetWindow(QMainWindow):
         # Si el artículo que estamos esperando ya se cargó, no hacemos nada
         if self.articulo_actual and self.articulo_actual["id"] == articulo_id:
             if self.texto_lectura.toPlainText() == self._t("Solicitando el artículo a la red..."):
-                self.texto_lectura.setPlainText(self._t("No hay nodos disponibles ofreciendo este artículo en este momento.\nIntenta actualizar la red o espera a que el autor se conecte."))
-                QMessageBox.warning(self, self._t("Artículo no disponible"), self._t("No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos)."))
+                # Detectar si estamos dentro de una conversación o esperando el origen de una
+                en_conversacion = bool(self.coleccion_actual and self.coleccion_actual.get("es_conversacion"))
+                es_origen_borrado = getattr(self, '_esperando_origen_borrado', False)
+                
+                if en_conversacion or es_origen_borrado:
+                    self._mostrar_mensaje_origen_borrado()
+                else:
+                    self.texto_lectura.setPlainText(self._t("No hay nodos disponibles ofreciendo este artículo en este momento.\nIntenta actualizar la red o espera a que el autor se conecte."))
+                    QMessageBox.warning(self, self._t("Artículo no disponible"), self._t("No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos)."))
+                
+                self._esperando_origen_borrado = False
+
+    def _mostrar_mensaje_origen_borrado(self):
+        self.texto_lectura.setPlainText(self._t("El artículo que dio origen a esta conversación fue borrado por su autor.\nLas respuestas de otros usuarios siguen disponibles en la red."))
+        QMessageBox.warning(self, self._t("Artículo origen borrado"), self._t("El artículo original ya no está disponible, pero la conversación continúa en los demás nodos."))
+        self._esperando_origen_borrado = False
 
     def _texto_mouse_move(self, event):
         cursor = self.texto_lectura.cursorForPosition(event.pos())
@@ -3453,8 +3699,26 @@ class BlogNetWindow(QMainWindow):
             if art_orig:
                 self.abrir_articulo(art_orig)
             else:
-                # Si no lo tenemos, pedirlo a la red
-                self.titulo_lectura.setText("Cargando artículo original...")
+                self.tabs.setCurrentWidget(self.tab_leyendo)
+                self.lbl_titulo_lectura.setText(self._t("Cargando artículo original..."))
+                self.texto_lectura.setPlainText(self._t("Solicitando el artículo a la red..."))
+                
+                # Si ya sabemos que fue borrado, mostrar mensaje inmediato
+                lapidas = self.network.lapidas_locales if self.network else set()
+                if id_original in lapidas:
+                    self._mostrar_mensaje_origen_borrado()
+                    return
+                
+                # Si no, pedir a la red y esperar con timeout
+                self.articulo_actual = {"id": id_original, "titulo": self._t("Artículo original")}
+                self._esperando_origen_borrado = True
+                
+                from PyQt6.QtCore import QTimer
+                self.timer_busqueda = QTimer(self)
+                self.timer_busqueda.setSingleShot(True)
+                self.timer_busqueda.timeout.connect(lambda: self._timeout_articulo(id_original))
+                self.timer_busqueda.start(5000)
+                
                 if self.network:
                     self.network.pedir_articulo(id_original, None)
             return
@@ -3829,6 +4093,10 @@ class BlogNetWindow(QMainWindow):
                 QMessageBox.critical(self, self._t("Error"), f"{self._t('No se pudo importar')}:\n{e}")
 
     def mostrar_articulo_completo(self, art):
+        # Resetear el idioma de lectura si es un artículo distinto
+        if not self.articulo_actual or self.articulo_actual.get("id") != art.get("id"):
+            self.idioma_lectura_actual = None
+            
         if hasattr(self, 'timer_busqueda') and self.timer_busqueda.isActive():
             self.timer_busqueda.stop()
         self.timer_lectura.stop()
@@ -3921,9 +4189,13 @@ class BlogNetWindow(QMainWindow):
             self.btn_traducciones.setText(self._t("Traducciones"))
             self.menu_traducciones.clear()
             
-            if (not self.idioma_lectura_actual or (self.idioma_lectura_actual != "original" and self.idioma_lectura_actual not in versiones)):
-                idioma_local_nombre = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
-                if idioma_local_nombre == idioma_original:
+            idioma_ui_nombre = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
+            
+            if (not self.idioma_lectura_actual or 
+                (self.idioma_lectura_actual != "original" and self.idioma_lectura_actual not in versiones) or
+                (self.idioma_lectura_actual == "original" and idioma_ui_nombre != idioma_original)):
+                
+                if idioma_ui_nombre == idioma_original:
                     self.idioma_lectura_actual = "original"
                 elif self.idioma_actual in versiones:
                     self.idioma_lectura_actual = self.idioma_actual
@@ -4032,12 +4304,13 @@ class BlogNetWindow(QMainWindow):
 
         self.texto_lectura.setViewportMargins(100, 10, 100, 10)
         
-        doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
+        doc_font = QFont("Lora", self.tamano_fuente_lectura)
         self.texto_lectura.document().setDefaultFont(doc_font)
         
         self.texto_lectura.document().setDefaultStyleSheet("""
-            h1 { font-size: 24pt; font-weight: bold; margin-top: 20px; margin-bottom: 10px; }
-            h2 { font-size: 18pt; font-weight: bold; margin-top: 15px; margin-bottom: 8px; }
+            body, p, div { font-family: Lora; }
+            h1 { font-size: 24pt; font-weight: bold; font-family: Lora; margin-top: 20px; margin-bottom: 10px; }
+            h2 { font-size: 18pt; font-weight: bold; font-family: Lora; margin-top: 15px; margin-bottom: 8px; }
             p { margin-bottom: 10px; }
         """)
         
@@ -4069,9 +4342,11 @@ class BlogNetWindow(QMainWindow):
             return len(a.get("likes", [])) + a.get("respaldos", 0)
             
         # Unificar artículos descubiertos y propios para que no falte ninguno
-        unicos = {a["id"]: a for a in self.datos_db["articulos_descubiertos"]}
+        lapidas = self.network.lapidas_locales if self.network else set()
+        unicos = {a["id"]: a for a in self.datos_db["articulos_descubiertos"] if a["id"] not in lapidas}
         for aid, a in self.datos_db.get("mis_articulos", {}).items():
-            unicos[aid] = a
+            if aid not in lapidas:
+                unicos[aid] = a
             
         top = sorted(unicos.values(), key=puntaje, reverse=True)[:10]
         
