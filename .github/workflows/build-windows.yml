@@ -22,9 +22,9 @@ jobs:
         python -m pip install --upgrade pip
         pip install pyinstaller "PyQt6==6.4.2" "PyQt6-Qt6==6.4.3" pillow librats ebooklib pynacl qtawesome
 
-    - name: Build with PyInstaller
+- name: Build with PyInstaller
       run: |
-        pyinstaller --onefile --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-binary "C:\Windows\System32\icu*.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
+        pyinstaller --onefile --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
 
     - name: Upload Executable
       uses: actions/upload-artifact@v4
