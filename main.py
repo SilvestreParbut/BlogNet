@@ -1,7 +1,7 @@
 import sys
 import os
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtGui import QIcon  # <-- Importamos QIcon
+from PyQt6.QtGui import QIcon
 from database import DatabaseManager
 from network import NetworkManager
 from ui import BlogNetWindow
@@ -15,6 +15,14 @@ def resource_path(relative_path):
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
 
+def cargar_fuentes():
+    from PyQt6.QtGui import QFontDatabase
+    fuentes = ["Inter-Regular.ttf", "Lora-Regular.ttf"]
+    for fuente in fuentes:
+        ruta = resource_path(f"fonts/{fuente}")
+        if os.path.exists(ruta):
+            QFontDatabase.addApplicationFont(ruta)
+
 if __name__ == "__main__":
     import os
     import sys
@@ -25,6 +33,7 @@ if __name__ == "__main__":
     #sys.stderr = open(log_path, "a", encoding="utf-8")
     
     app = QApplication(sys.argv)
+    cargar_fuentes()
     app.setStyle("Fusion")
     
     # NUEVO: Asignar el ícono a la ventana

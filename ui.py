@@ -13,6 +13,26 @@ import re
 import json
 import qtawesome as qta
 
+class CustomArticleEditor(QTextEdit):
+    def insertFromMimeData(self, source):
+        if source.hasHtml():
+            html = source.html()
+            # 1. Eliminar font-family (tipografía)
+            html = re.sub(r'font-family\s*:\s*[^;"]+;?', '', html)
+            # 2. Eliminar font-size (tamaño de fuente)
+            html = re.sub(r'font-size\s*:\s*[^;"]+;?', '', html)
+            # 3. Eliminar etiquetas <font face="..."> que algunos editores usan
+            html = re.sub(r'<font[^>]*>', '', html)
+            html = html.replace('</font>', '')
+            # 4. Limpiar atributos style vacíos que hayan quedado
+            html = re.sub(r'style\s*=\s*""', '', html)
+            
+            # Insertar el HTML ya limpio (conserva negritas, cursivas, alineación, etc.)
+            self.insertHtml(html)
+        else:
+            # Si es texto plano, insertarlo normal
+            self.insertPlainText(source.text())
+
 # --- CLASE PARA LAS TARJETAS ESTILO MEDIUM ---
 class ArticleCard(QFrame):
     clicked = pyqtSignal(dict)
@@ -1120,7 +1140,7 @@ class BlogNetWindow(QMainWindow):
         self.botones_toolbar = []
 
         # EL EDITOR (Se crea primero para que los botones funcionen)
-        self.texto_redactar = QTextEdit()
+        self.texto_redactar = CustomArticleEditor()
         self.texto_redactar.setAcceptRichText(True)
         self.texto_redactar.setViewportMargins(100, 10, 100, 10)
         doc_font = QFont("Helvetica", self.tamano_fuente_lectura)
@@ -1159,6 +1179,24 @@ class BlogNetWindow(QMainWindow):
         
         # Botón de imagen
         toolbar_layout.addWidget(crear_btn('fa5s.image', self._t("Insertar Imagen"), self._insertar_imagen_redactar))
+        toolbar_layout.addSpacing(10)
+
+        # NUEVO: Selectores de Tipografía y Tamaño
+        toolbar_layout.addSpacing(10)
+        
+        self.combo_fuente_articulo = QComboBox()
+        self.combo_fuente_articulo.addItems(["Inter", "Lora"])
+        self.combo_fuente_articulo.setFixedWidth(120)
+        self.combo_fuente_articulo.currentIndexChanged.connect(self._aplicar_fuente_articulo)
+        toolbar_layout.addWidget(self.combo_fuente_articulo)
+
+        self.combo_tamano_articulo = QComboBox()
+        self.combo_tamano_articulo.addItems(["12", "14", "16", "18", "20", "24", "32"])
+        self.combo_tamano_articulo.setCurrentText("16")
+        self.combo_tamano_articulo.setFixedWidth(50)
+        self.combo_tamano_articulo.currentIndexChanged.connect(self._aplicar_fuente_articulo)
+        toolbar_layout.addWidget(self.combo_tamano_articulo)
+        
         toolbar_layout.addSpacing(10)
         
         # Botones de Título y Subtítulo (AHORA AL FINAL)
@@ -1306,6 +1344,30 @@ class BlogNetWindow(QMainWindow):
         # 4. Limpiar selección y poner el cursor al final del bloque
         cursor.clearSelection()
         self.texto_redactar.setTextCursor(cursor)
+
+    def _aplicar_fuente_articulo(self):
+        if not hasattr(self, 'texto_redactar'): return
+        
+        fuente = self.combo_fuente_articulo.currentText()
+        try:
+            tamano = int(self.combo_tamano_articulo.currentText())
+        except:
+            tamano = 16
+            
+        fmt = QTextCharFormat()
+        if fuente != "Predeterminada":
+            fmt.setFontFamily(fuente)
+        else:
+            fmt.setFontFamily("Helvetica") # Tu fuente por defecto
+            
+        fmt.setFontPointSize(tamano)
+        
+        # Aplicar al texto seleccionado o al cursor actual
+        cursor = self.texto_redactar.textCursor()
+        if not cursor.hasSelection():
+            cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+        cursor.mergeCharFormat(fmt)
+        self.texto_redactar.mergeCurrentCharFormat(fmt)
 
     def _formato_alineacion(self, alineacion):
         cursor = self.texto_redactar.textCursor()
