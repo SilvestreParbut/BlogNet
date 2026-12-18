@@ -14,26 +14,6 @@ import re
 import json
 import qtawesome as qta
 
-class CustomArticleEditor(QTextEdit):
-    def insertFromMimeData(self, source):
-        if source.hasHtml():
-            html = source.html()
-            # 1. Eliminar font-family (tipografía)
-            html = re.sub(r'font-family\s*:\s*[^;"]+;?', '', html)
-            # 2. Eliminar font-size (tamaño de fuente)
-            html = re.sub(r'font-size\s*:\s*[^;"]+;?', '', html)
-            # 3. Eliminar etiquetas <font face="..."> que algunos editores usan
-            html = re.sub(r'<font[^>]*>', '', html)
-            html = html.replace('</font>', '')
-            # 4. Limpiar atributos style vacíos que hayan quedado
-            html = re.sub(r'style\s*=\s*""', '', html)
-            
-            # Insertar el HTML ya limpio (conserva negritas, cursivas, alineación, etc.)
-            self.insertHtml(html)
-        else:
-            # Si es texto plano, insertarlo normal
-            self.insertPlainText(source.text())
-
 # --- CLASE PARA LAS TARJETAS ESTILO MEDIUM ---
 class ArticleCard(QFrame):
     clicked = pyqtSignal(dict)
@@ -64,10 +44,11 @@ class ArticleCard(QFrame):
             meses_base = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
             mes_traducido = self._t(meses_base[mes_idx])
             
-            if idioma == "en":
-                fecha = f"{mes_traducido} {dia}"
-            else:
-                fecha = f"{dia} de {mes_traducido}"
+            formato_fecha = self._t("fecha_formato")
+            if formato_fecha == "fecha_formato":
+                # Sin traducción definida para este idioma: usar formato español
+                formato_fecha = "{dia} de {mes}"
+            fecha = formato_fecha.format(dia=dia, mes=mes_traducido)
         except:
             fecha = self._t("Hace poco")
         
@@ -127,7 +108,7 @@ class ArticleCard(QFrame):
         idioma_art = art.get("idioma", "Español")
         
         etiquetas = ", ".join(art.get("etiquetas", []))
-        cat_traducida = self._t(art.get('tematica', 'N/A').capitalize())
+        cat_traducida = self._t(art.get('tematica', 'N/A'))
         texto_meta = f"{self._t('Categoría:')} {cat_traducida}"
         if etiquetas:
             texto_meta += f"   |   {self._t('Etiquetas:')} {etiquetas}"
@@ -228,6 +209,8 @@ class BlogNetWindow(QMainWindow):
         self.coleccion_actual = None
         self.respondiendo_a = None
         self.versiones_traduccion = {}
+        self.html_original_edicion = None
+        self.titulo_original_edicion = None
         # Temporizador para medir el tiempo de lectura
         from PyQt6.QtCore import QTimer
         self.timer_lectura = QTimer(self)
@@ -730,7 +713,9 @@ class BlogNetWindow(QMainWindow):
             except: pass
             
         for tema, cant in conteo.most_common(10):
-            item = QListWidgetItem(f"#{tema} ({cant})")
+            # Las categorías se traducen; las etiquetas son del usuario y se muestran tal cual
+            tema_visible = self._t(tema) if tema in TEMATICAS else tema
+            item = QListWidgetItem(f"#{tema_visible} ({cant})")
             item.setData(Qt.ItemDataRole.UserRole, tema)
             # Determinar si es una categoría o una etiqueta
             if tema in TEMATICAS:
@@ -782,7 +767,7 @@ class BlogNetWindow(QMainWindow):
                 
                 num_respuestas = len(ids_conversacion) - 1
                 if num_respuestas > 0:
-                    item = QListWidgetItem(f'💬 {self._t("A partir de:")} "{art.get("titulo", "Sin título")}" ({num_respuestas} {self._t("respuestas")})')
+                    item = QListWidgetItem(f'💬 {self._t("A partir de:")} "{art.get("titulo", self._t("Sin título"))}" ({num_respuestas} {self._t("respuestas")})')
                     item.setData(Qt.ItemDataRole.UserRole, ids_conversacion)
                     self.lista_conversaciones.addItem(item)
 
@@ -802,7 +787,7 @@ class BlogNetWindow(QMainWindow):
         # Crear una "pseudo-colección" para aprovechar la navegación encadenada (Anterior/Siguiente)
         self.coleccion_actual = {
             "id": f"conv-{ids_conversacion[0]}",
-            "titulo": f'Conversación: {articulos_conv[0].get("titulo", "")}',
+            "titulo": f'{self._t("Conversación:")} {articulos_conv[0].get("titulo", "")}',
             "articulos": ids_conversacion,
             "es_conversacion": True
         }
@@ -825,7 +810,7 @@ class BlogNetWindow(QMainWindow):
         self.filtro_categoria_actual = "Todas"
         if cat_sel != self._t("Todas") and cat_sel != "Todas":
             for t in TEMATICAS:
-                if self._t(t.capitalize()) == cat_sel:
+                if self._t(t) == cat_sel:
                     self.filtro_categoria_actual = t
                     break
 
@@ -1386,26 +1371,33 @@ class BlogNetWindow(QMainWindow):
             self.texto_redactar.setCurrentCharFormat(fmt)
 
     def _cambiar_idioma_edicion(self):
-        if not self.idioma_edicion_actual: 
+        if not getattr(self, 'idioma_edicion_actual', None): 
             self.idioma_edicion_actual = self.combo_idioma_edicion.currentData()
             return
         
         nuevo_idioma = self.combo_idioma_edicion.currentData()
         if not nuevo_idioma or nuevo_idioma == self.idioma_edicion_actual: return
         
-        # 1. Guardar el texto actual en el idioma anterior
+        # 1. Guardar el texto actual del idioma que abandonamos
         if self.idioma_edicion_actual != "original":
             self.versiones_traduccion[self.idioma_edicion_actual] = {
                 "titulo": self.entrada_titulo_ui.text().strip(),
                 "html": self.texto_redactar.toHtml(),
                 "texto": self.texto_redactar.toPlainText()
             }
+        else:
+            # Estábamos en el original: guardamos sus cambios en los atributos
+            self.html_original_edicion = self.texto_redactar.toHtml()
+            self.titulo_original_edicion = self.entrada_titulo_ui.text().strip()
             
         # 2. Cargar el texto del nuevo idioma
         self.idioma_edicion_actual = nuevo_idioma
         
         if nuevo_idioma == "original":
-            if self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
+            if self.html_original_edicion is not None:
+                self.entrada_titulo_ui.setText(self.titulo_original_edicion or "")
+                self.texto_redactar.setHtml(self.html_original_edicion)
+            elif self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
                 art = self.datos_db["mis_articulos"][self.editando_id]
                 self.entrada_titulo_ui.setText(art.get("titulo", ""))
                 contenido = art.get("contenido", {})
@@ -1419,37 +1411,6 @@ class BlogNetWindow(QMainWindow):
             self.texto_redactar.setHtml(trad.get("html", ""))
             
         self._forzar_tamano_redactar()
-
-    def _agregar_idioma_traduccion(self):
-        usados = [getattr(self, 'idioma_edicion_actual', 'original')] + list(getattr(self, 'versiones_traduccion', {}).keys())
-        if "original" in usados: usados.remove("original")
-        
-        idioma_orig = self.combo_idioma_publicar.currentText()
-        usados.append(idioma_orig)
-        
-        disponibles = [i for i in IDIOMAS if i not in usados]
-        
-        if not disponibles:
-            QMessageBox.information(self, "Info", "Ya has añadido todos los idiomas disponibles.")
-            return
-            
-        from PyQt6.QtWidgets import QInputDialog
-        idioma, ok = QInputDialog.getItem(self, self._t("Añadir traducción"), 
-                                          self._t("Selecciona el idioma:"), 
-                                          disponibles, 0, False)
-        if ok and idioma:
-            codigo = next((k for k, v in MAPEO_IDIOMAS.items() if self._t(v) == idioma or v == idioma), None)
-            if codigo:
-                nombre_nativo = MAPEO_IDIOMAS.get(codigo, codigo)
-                self.combo_idioma_edicion.addItem(nombre_nativo, codigo)
-                self.combo_idioma_edicion.setCurrentIndex(self.combo_idioma_edicion.count() - 1)
-
-    def _crear_toolbar(self):
-        toolbar = QToolBar("Formato de Texto")
-        toolbar.setIconSize(QSize(20, 20))
-        toolbar.setMovable(False)
-        
-        color_icono = 'white' if self.is_dark_mode else 'black'
 
     def _actualizar_iconos_toolbar(self):
         color = 'white' if self.is_dark_mode else 'black'
@@ -1528,8 +1489,6 @@ class BlogNetWindow(QMainWindow):
         fmt = QTextCharFormat()
         fmt.setFontFamily(fuente)  # "Lora" o "Inter"
         fmt.setFontPointSize(tamano)
-            
-        fmt.setFontPointSize(tamano)
         
         # Aplicar al texto seleccionado o al cursor actual
         cursor = self.texto_redactar.textCursor()
@@ -1600,7 +1559,7 @@ class BlogNetWindow(QMainWindow):
             
             # 1. Validación de seguridad: ¿La imagen se cargó bien?
             if img.isNull():
-                QMessageBox.warning(self, self._t("Error"), "No se pudo cargar la imagen. El archivo podría estar dañado.")
+                QMessageBox.warning(self, self._t("Error"), self._t("No se pudo cargar la imagen. El archivo podría estar dañado."))
                 return
 
             # 2. Escalar limitando AMBOS ejes (máximo 800x800) manteniendo la proporción
@@ -1636,10 +1595,17 @@ class BlogNetWindow(QMainWindow):
         if "borradores" not in self.datos_db["config"]:
             self.datos_db["config"]["borradores"] = {}
             
+        # Guardar la categoría en su forma "real" (minúscula interna), no la traducida
+        categoria_sel = self.combo_categoria_redactar.currentText()
+        categoria_real = "cultura"
+        for t in TEMATICAS:
+            if self._t(t) == categoria_sel:
+                categoria_real = t
+                break
         self.datos_db["config"]["borradores"][titulo] = {
             "titulo": titulo,
             "etiquetas": self.entrada_etiquetas_ui.text().strip(),
-            "tematica": self.combo_categoria_redactar.currentText(),
+            "tematica": categoria_real,
             "html": self.texto_redactar.toHtml()
         }
         
@@ -1672,7 +1638,8 @@ class BlogNetWindow(QMainWindow):
             
             self.entrada_titulo_ui.setText(borrador["titulo"])
             self.entrada_etiquetas_ui.setText(borrador["etiquetas"])
-            self.combo_categoria_redactar.setCurrentText(borrador["tematica"])
+            # El borrador guarda la categoría interna (ej "cultura"); hay que mostrarla traducida
+            self.combo_categoria_redactar.setCurrentText(self._t(borrador["tematica"]))
             self.texto_redactar.setHtml(borrador["html"])
             dialog.close()
             self._forzar_tamano_redactar()
@@ -1690,7 +1657,7 @@ class BlogNetWindow(QMainWindow):
         categoria_ui = self.combo_categoria_redactar.currentText()
         categoria = "cultura" 
         for t in TEMATICAS:
-            if self._t(t.capitalize()) == categoria_ui:
+            if self._t(t) == categoria_ui:
                 categoria = t
                 break
         
@@ -1707,7 +1674,7 @@ class BlogNetWindow(QMainWindow):
         if self.respondiendo_a:
             palabras = len(texto_plano.split())
             if palabras < 100:
-                QMessageBox.warning(self, "Filtro anti-spam", "Este artículo da para más conversación. Desarrolla más tu idea (mínimo 100 palabras).")
+                QMessageBox.warning(self, self._t("Filtro anti-spam"), self._t("Este artículo da para más conversación. Desarrolla más tu idea (mínimo 100 palabras)."))
                 return
             from collections import Counter
             # 1. Chequeo de letras repetidas
@@ -1717,7 +1684,7 @@ class BlogNetWindow(QMainWindow):
                 letra_mas_comun, cantidad_maxima = conteo_letras.most_common(1)[0]
                 proporcion_maxima = cantidad_maxima / len(letras)
                 if proporcion_maxima > 0.25:
-                    QMessageBox.warning(self, "Filtro anti-spam", "El texto parece repetitivo. Por favor, escribe una respuesta real.")
+                    QMessageBox.warning(self, self._t("Filtro anti-spam"), self._t("El texto parece repetitivo. Por favor, escribe una respuesta real."))
                     return
             
             # 2. Chequeo de palabras repetidas (ej. "manzana manzana manzana...")
@@ -1728,7 +1695,7 @@ class BlogNetWindow(QMainWindow):
                 proporcion_palabra = cantidad_maxima_palabra / len(palabras_lista)
                 # Si una palabra ocupa más del 30% del texto, es spam
                 if proporcion_palabra > 0.30:
-                    QMessageBox.warning(self, "Filtro anti-spam", "El texto parece repetitivo. Por favor, escribe una respuesta real.")
+                    QMessageBox.warning(self, self._t("Filtro anti-spam"), self._t("El texto parece repetitivo. Por favor, escribe una respuesta real."))
                     return
         # -----------------------------------------------------
 
@@ -1758,8 +1725,6 @@ class BlogNetWindow(QMainWindow):
             articulo_id = f"{self.network.local_id[:8]}-{int(time.time())}"
         es_edicion = bool(self.editando_id)
         
-        idioma_publicar = next((i for i in IDIOMAS if self._t(i) == self.combo_idioma_publicar.currentText()), self.idioma_actual) if self.combo_idioma_publicar.currentText() != self._t("Automático") else self.idioma_actual
-        
         # Guardar la versión actual en el diccionario si es una traducción
         if getattr(self, 'idioma_edicion_actual', 'original') != "original":
             self.versiones_traduccion[self.idioma_edicion_actual] = {
@@ -1767,17 +1732,25 @@ class BlogNetWindow(QMainWindow):
                 "html": self.texto_redactar.toHtml(),
                 "texto": texto_plano
             }
-            # Cargar el original de la BD para no sobrescribirlo
-            original_art = self.datos_db["mis_articulos"].get(articulo_id, {})
-            titulo_final = original_art.get("titulo", titulo)
-            contenido_original = original_art.get("contenido", {})
-            html_final = contenido_original.get("html", "")
-            texto_final = contenido_original.get("texto", "")
-            idioma_final = original_art.get("idioma", "Español")
+            # Usar el original que guardamos en los atributos (no el de la BD)
+            if self.html_original_edicion is not None:
+                titulo_final = self.titulo_original_edicion or titulo
+                html_final = self.html_original_edicion
+                texto_final = re.sub(r'<[^>]*>', '', html_final)
+            else:
+                original_art = self.datos_db["mis_articulos"].get(articulo_id, {})
+                titulo_final = original_art.get("titulo", titulo)
+                contenido_original = original_art.get("contenido", {})
+                html_final = contenido_original.get("html", "")
+                texto_final = contenido_original.get("texto", "")
+            idioma_final = self.datos_db["mis_articulos"].get(articulo_id, {}).get("idioma", "Español")
         else:
             titulo_final = titulo
             html_final = self.texto_redactar.toHtml()
             texto_final = texto_plano
+            # Actualizar los atributos del original por si acaso
+            self.html_original_edicion = html_final
+            self.titulo_original_edicion = titulo_final
             idioma_sel = self.combo_idioma_publicar.currentText()
             if idioma_sel == self._t("Automático"):
                 idioma_final = self.idioma_actual
@@ -1832,7 +1805,7 @@ class BlogNetWindow(QMainWindow):
         anuncio = {
             "id": articulo_id, "titulo": titulo_final, "etiquetas": lista_etiquetas,
             "tematica": categoria, "autor": self.network.local_id,
-            "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"),
+            "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")),
             "autor_descripcion": self.datos_db["config"].get("mi_descripcion", ""),
             "autor_horario": self.datos_db["config"].get("mi_horario", ""),
             "autor_utc_offset": self.datos_db["config"].get("mi_utc_offset", 0.0),
@@ -1873,7 +1846,7 @@ class BlogNetWindow(QMainWindow):
                 if nombre_autor and etiqueta_limpia == nombre_autor and autor_id != self.network.local_id:
                     notif = {
                         "articulo_id": articulo_id, "titulo": titulo,
-                        "autor": self.network.local_id, "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo")
+                        "autor": self.network.local_id, "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo"))
                     }
                     self.network.enviar_tag_notification(autor_id, notif)
 
@@ -1888,7 +1861,7 @@ class BlogNetWindow(QMainWindow):
                     notif = {
                         "articulo_id": articulo_id, "titulo": titulo,
                         "autor": self.network.local_id, 
-                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"),
+                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")),
                         "es_mencion": True
                     }
                     self.network.enviar_tag_notification(autor_id, notif)
@@ -1923,6 +1896,8 @@ class BlogNetWindow(QMainWindow):
         # Reiniciar el combo de edición con el idioma original por defecto
         self.versiones_traduccion = {}
         self.idioma_edicion_actual = "original"
+        self.html_original_edicion = None
+        self.titulo_original_edicion = None
         idioma_orig = self.combo_idioma_publicar.currentText()
         self.combo_idioma_edicion.blockSignals(True)
         self.combo_idioma_edicion.clear()
@@ -1938,7 +1913,7 @@ class BlogNetWindow(QMainWindow):
         self.respondiendo_a = self.articulo_actual
         self.tabs.setCurrentWidget(self.tab_redactar)
         self.entrada_titulo_ui.clear()
-        self.entrada_titulo_ui.setPlaceholderText(f"Respondiendo a: {self.articulo_actual.get('titulo', '')}")
+        self.entrada_titulo_ui.setPlaceholderText(f"{self._t('Respondiendo a:')} {self.articulo_actual.get('titulo', '')}")
         self.entrada_etiquetas_ui.setText(self.articulo_actual.get("autor_nombre", ""))
         self.texto_redactar.clear()
         self.btn_publicar.setText(self._t("Publicar respuesta"))
@@ -2044,8 +2019,8 @@ class BlogNetWindow(QMainWindow):
                 f.write(f"\n=== Error cambiando idioma UI ({e}) ===\n")
                 f.write(traceback.format_exc())
                 f.write("\n")
-            QMessageBox.warning(self, "Error al cambiar idioma", 
-                f"No se pudo cambiar el idioma:\n{e}\n\nSe ha guardado el detalle en blog_state/blognet_errors.log")
+            QMessageBox.warning(self, self._t("Error al cambiar idioma"), 
+                self._t("No se pudo cambiar el idioma:\n{e}\n\nSe ha guardado el detalle en blog_state/blognet_errors.log").format(e=e))
 
     def _cambiar_idioma_ui_interno(self):
         if not hasattr(self, 'combo_idioma_ui'): return
@@ -2119,7 +2094,19 @@ class BlogNetWindow(QMainWindow):
         self.tabs.setTabText(3, self._t("Mi espacio"))
         self.tabs.setTabText(4, self._t("Autores"))
         self.tabs.setTabText(5, self._t("Avisos"))
+        self.tabs.setTabText(6, self._t("Colecciones de la comunidad"))
         self.btn_tema.setText(self._t("Modo Oscuro") if not self.is_dark_mode else self._t("Modo Claro"))
+        if hasattr(self, 'lbl_colecciones_header'):
+            self.lbl_colecciones_header.setText(self._t("<b>📚 Colecciones de la comunidad</b>"))
+        if hasattr(self, 'lbl_colecciones_desc'):
+            self.lbl_colecciones_desc.setText(self._t("Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas."))
+        self.btn_col_ant.setText(self._t("◀ Anterior"))
+        self.btn_col_sig.setText(self._t("Siguiente ▶"))
+        self._actualizar_paginacion_colecciones()
+        if hasattr(self, 'lbl_colecciones_header'):
+            self.lbl_colecciones_header.setText(self._t("<b>📚 Colecciones de la comunidad</b>"))
+        if hasattr(self, 'lbl_colecciones_desc'):
+            self.lbl_colecciones_desc.setText(self._t("Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas."))
 
         # 5. Actualizar encabezados de tablas
         self.tabla_mis_articulos.setHorizontalHeaderLabels([self._t("Título"), self._t("Categoría"), self._t("ID"), self._t("Acciones")])
@@ -2146,7 +2133,7 @@ class BlogNetWindow(QMainWindow):
         self.editando_id = articulo_id 
         self.entrada_titulo_ui.setText(art.get("titulo", ""))
         self.entrada_etiquetas_ui.setText(", ".join(art.get("etiquetas", [])))
-        self.combo_categoria_redactar.setCurrentText(art.get("tematica", "cultura"))
+        self.combo_categoria_redactar.setCurrentText(self._t(art.get("tematica", "cultura")))
         
         idioma_orig = art.get("idioma", "Español")
         if idioma_orig in IDIOMAS:
@@ -2169,79 +2156,16 @@ class BlogNetWindow(QMainWindow):
         contenido = art.get("contenido", {})
         if "html" in contenido:
             self.texto_redactar.setHtml(contenido["html"])
+            self.html_original_edicion = contenido["html"]
         else:
             self.texto_redactar.setPlainText(contenido.get("texto", ""))
+            self.html_original_edicion = self.texto_redactar.toHtml()
+        self.titulo_original_edicion = art.get("titulo", "")
         self._forzar_tamano_redactar()            
 
         self.tabs.setCurrentWidget(self.tab_redactar)
         self.btn_publicar.setText(self._t("Guardar cambios"))
 
-    def _cambiar_idioma_edicion(self):
-        if not getattr(self, 'idioma_edicion_actual', None): 
-            self.idioma_edicion_actual = self.combo_idioma_edicion.currentData()
-            return
-        
-        nuevo_idioma = self.combo_idioma_edicion.currentData()
-        if not nuevo_idioma or nuevo_idioma == self.idioma_edicion_actual: return
-        
-        if self.idioma_edicion_actual != "original":
-            self.versiones_traduccion[self.idioma_edicion_actual] = {
-                "titulo": self.entrada_titulo_ui.text().strip(),
-                "html": self.texto_redactar.toHtml(),
-                "texto": self.texto_redactar.toPlainText()
-            }
-            
-        self.idioma_edicion_actual = nuevo_idioma
-        
-        if nuevo_idioma == "original":
-            if self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
-                art = self.datos_db["mis_articulos"][self.editando_id]
-                self.entrada_titulo_ui.setText(art.get("titulo", ""))
-                contenido = art.get("contenido", {})
-                self.texto_redactar.setHtml(contenido.get("html", ""))
-            else:
-                self.entrada_titulo_ui.clear()
-                self.texto_redactar.clear()
-        else:
-            trad = self.versiones_traduccion.get(nuevo_idioma, {})
-            self.entrada_titulo_ui.setText(trad.get("titulo", ""))
-            self.texto_redactar.setHtml(trad.get("html", ""))
-            
-        self._forzar_tamano_redactar()
-
-    def _cambiar_idioma_edicion(self):
-        if not self.idioma_edicion_actual: 
-            self.idioma_edicion_actual = self.combo_idioma_edicion.currentData()
-            return
-        
-        nuevo_idioma = self.combo_idioma_edicion.currentData()
-        if not nuevo_idioma or nuevo_idioma == self.idioma_edicion_actual: return
-        
-        if self.idioma_edicion_actual != "original":
-            self.versiones_traduccion[self.idioma_edicion_actual] = {
-                "titulo": self.entrada_titulo_ui.text().strip(),
-                "html": self.texto_redactar.toHtml(),
-                "texto": self.texto_redactar.toPlainText()
-            }
-            
-        self.idioma_edicion_actual = nuevo_idioma
-        
-        if nuevo_idioma == "original":
-            if self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
-                art = self.datos_db["mis_articulos"][self.editando_id]
-                self.entrada_titulo_ui.setText(art.get("titulo", ""))
-                contenido = art.get("contenido", {})
-                self.texto_redactar.setHtml(contenido.get("html", ""))
-            else:
-                self.entrada_titulo_ui.clear()
-                self.texto_redactar.clear()
-        else:
-            trad = self.versiones_traduccion.get(nuevo_idioma, {})
-            self.entrada_titulo_ui.setText(trad.get("titulo", ""))
-            self.texto_redactar.setHtml(trad.get("html", ""))
-            
-        self._forzar_tamano_redactar()
-
     def _agregar_idioma_traduccion(self):
         usados = [self.idioma_edicion_actual] + list(self.versiones_traduccion.keys())
         if "original" in usados: usados.remove("original")
@@ -2252,31 +2176,7 @@ class BlogNetWindow(QMainWindow):
         disponibles = [i for i in IDIOMAS if i not in usados]
         
         if not disponibles:
-            QMessageBox.information(self, "Info", "Ya has añadido todos los idiomas disponibles.")
-            return
-            
-        from PyQt6.QtWidgets import QInputDialog
-        idioma, ok = QInputDialog.getItem(self, self._t("Añadir traducción"), 
-                                          self._t("Selecciona el idioma:"), 
-                                          disponibles, 0, False)
-        if ok and idioma:
-            codigo = next((k for k, v in MAPEO_IDIOMAS.items() if self._t(v) == idioma or v == idioma), None)
-            if codigo:
-                nombre_nativo = MAPEO_IDIOMAS.get(codigo, codigo)
-                self.combo_idioma_edicion.addItem(nombre_nativo, codigo)
-                self.combo_idioma_edicion.setCurrentIndex(self.combo_idioma_edicion.count() - 1)
-
-    def _agregar_idioma_traduccion(self):
-        usados = [self.idioma_edicion_actual] + list(self.versiones_traduccion.keys())
-        if "original" in usados: usados.remove("original")
-        
-        idioma_orig = self.combo_idioma_publicar.currentText()
-        usados.append(idioma_orig)
-        
-        disponibles = [i for i in IDIOMAS if i not in usados]
-        
-        if not disponibles:
-            QMessageBox.information(self, "Info", "Ya has añadido todos los idiomas disponibles.")
+            QMessageBox.information(self, self._t("Info"), self._t("Ya has añadido todos los idiomas disponibles."))
             return
             
         from PyQt6.QtWidgets import QInputDialog
@@ -2436,7 +2336,7 @@ class BlogNetWindow(QMainWindow):
         for autor_id, _ in autores_con_fecha:
             nombre = self._t("Desconocido")
             if autor_id in self.datos_db.get("perfiles_autores", {}):
-                nombre = self.datos_db["perfiles_autores"][autor_id].get("nombre", "Desconocido")
+                nombre = self.datos_db["perfiles_autores"][autor_id].get("nombre", self._t("Desconocido"))
             
             prefix = "🖫 " if autor_id in respaldados else "👤 "
             item = QListWidgetItem(f"{prefix} {nombre}")
@@ -2467,13 +2367,13 @@ class BlogNetWindow(QMainWindow):
         horario = ""
         
         if self.network and autor_id == self.network.local_id:
-            nombre = self.datos_db["config"].get("nombre_usuario", "Yo")
+            nombre = self.datos_db["config"].get("nombre_usuario", self._t("Yo"))
             desc = self.datos_db["config"].get("mi_descripcion", "")
             horario = self.datos_db["config"].get("mi_horario", "")
         else:
             if autor_id in self.datos_db.get("perfiles_autores", {}):
                 perfil = self.datos_db["perfiles_autores"][autor_id]
-                nombre = perfil.get("nombre", "Desconocido")
+                nombre = perfil.get("nombre", self._t("Desconocido"))
                 desc = perfil.get("descripcion", "")
                 horario = perfil.get("horario", "")
 
@@ -2494,7 +2394,7 @@ class BlogNetWindow(QMainWindow):
         self.lista_articulos_autor_ui.clear()
         for art in self.datos_db["articulos_descubiertos"]:
             if art.get("autor") == autor_id:
-                item = QListWidgetItem(f"📄 {art.get('titulo', 'Sin título')}")
+                item = QListWidgetItem(f"📄 {art.get('titulo', self._t('Sin título'))}")
                 item.setData(Qt.ItemDataRole.UserRole, art)
                 self.lista_articulos_autor_ui.addItem(item)
                 
@@ -2530,10 +2430,11 @@ class BlogNetWindow(QMainWindow):
         layout = QVBoxLayout(self.tab_colecciones)
         layout.setContentsMargins(20, 20, 20, 20)
         
-        layout.addWidget(QLabel(self._t("<b>📚 Colecciones de la comunidad</b>")))
-        lbl_desc = QLabel(self._t("Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas."))
-        lbl_desc.setWordWrap(True)
-        layout.addWidget(lbl_desc)
+        self.lbl_colecciones_header = QLabel(self._t("<b>📚 Colecciones de la comunidad</b>"))
+        layout.addWidget(self.lbl_colecciones_header)
+        self.lbl_colecciones_desc = QLabel(self._t("Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas."))
+        self.lbl_colecciones_desc.setWordWrap(True)
+        layout.addWidget(self.lbl_colecciones_desc)
         
         self.scroll_colecciones = QScrollArea()
         self.scroll_colecciones.setWidgetResizable(True)
@@ -2605,13 +2506,13 @@ class BlogNetWindow(QMainWindow):
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(20, 20, 20, 20)
         
-        titulo = QLabel(f"📚 {col.get('titulo', 'Sin título')}")
+        titulo = QLabel(f"📚 {col.get('titulo', self._t('Sin título'))}")
         font = QFont("Helvetica", 16, QFont.Weight.Bold)
         titulo.setFont(font)
         titulo.setWordWrap(True)
         layout.addWidget(titulo)
         
-        autor = col.get('autor_nombre', 'Desconocido')
+        autor = col.get('autor_nombre', self._t('Desconocido'))
         num_arts = len(col.get('articulos', []))
         desc = col.get('descripcion', '')
         
@@ -2647,21 +2548,25 @@ class BlogNetWindow(QMainWindow):
         
         for notif in notifs:
             tipo = notif.get("tipo", "tag")
-            autor_nombre = notif.get("autor_nombre", "Desconocido")
+            autor_nombre = notif.get("autor_nombre", self._t("Desconocido"))
             titulo_art = notif.get("titulo", "")
             
             if tipo == "tag":
                 texto = f"🔔 {self._t('Te etiquetaron en:')} {titulo_art} ({self._t('por')} {autor_nombre})"
             elif tipo == "like":
-                texto = f"⭐ A {autor_nombre} le gustó tu artículo: {titulo_art}"
+                texto = f"⭐ {self._t('A {autor} le gustó tu artículo:').format(autor=autor_nombre)} {titulo_art}"
             elif tipo == "seguidor":
-                texto = f"👤 {autor_nombre} te ha empezado a seguir"
+                accion = notif.get("accion", "seguir")
+                if accion == "respaldar":
+                    texto = f"👤 {self._t('{autor} te ha empezado a respaldar').format(autor=autor_nombre)}"
+                else:
+                    texto = f"👤 {self._t('{autor} te ha empezado a seguir').format(autor=autor_nombre)}"
             elif tipo == "backup":
-                texto = f"🛡️ {autor_nombre} está respaldando tu artículo: {titulo_art}"
+                texto = f"🛡️ {self._t('{autor} está respaldando tu artículo:').format(autor=autor_nombre)} {titulo_art}"
             elif tipo == "mencion":
-                texto = f"📢 {autor_nombre} te mencionó en: {titulo_art}"
+                texto = f"📢 {self._t('{autor} te mencionó en:').format(autor=autor_nombre)} {titulo_art}"
             elif tipo == "coleccion":
-                texto = f"📚 Te incluyeron en la colección: {notif.get('coleccion_titulo', '')} - Artículo: {titulo_art}"
+                texto = f"📚 {self._t('Te incluyeron en la colección:')} {notif.get('coleccion_titulo', '')} - {self._t('Artículo:')} {titulo_art}"
             else:
                 texto = titulo_art
                 
@@ -2697,12 +2602,6 @@ class BlogNetWindow(QMainWindow):
             self.articulo_actual = {"id": articulo_id, "titulo": notif.get("titulo", "")}
             if self.network:
                 self.network.pedir_articulo(articulo_id, notif.get("autor"))
-
-    def _revocar_etiqueta(self):
-        item_sel = self.lista_notificaciones_ui.currentItem()
-        if not item_sel:
-            QMessageBox.warning(self, self._t("Sin selección"), self._t("Selecciona un aviso de etiqueta para quitarte."))
-            return
 
     def _cargar_datos_en_ui(self):
         # --- MEZCLAR ARTÍCULOS PROPIOS Y GUARDADOS EN DESCUBRIR ---
@@ -2745,7 +2644,7 @@ class BlogNetWindow(QMainWindow):
         for i, (aid, art) in enumerate(self.datos_db.get("mis_articulos", {}).items()):
             self.tabla_mis_articulos.insertRow(i)
             self.tabla_mis_articulos.setItem(i, 0, QTableWidgetItem(art.get("titulo", "")))
-            self.tabla_mis_articulos.setItem(i, 1, QTableWidgetItem(art.get("tematica", "")))
+            self.tabla_mis_articulos.setItem(i, 1, QTableWidgetItem(self._t(art.get("tematica", ""))))
             self.tabla_mis_articulos.setItem(i, 2, QTableWidgetItem(aid))
             
             action_widget = QWidget()
@@ -2807,7 +2706,7 @@ class BlogNetWindow(QMainWindow):
         for autor_id in self.datos_db["config"].get("autores_seguidos", []):
             nombre = self._t("Desconocido")
             if autor_id in self.datos_db["perfiles_autores"]:
-                nombre = self.datos_db["perfiles_autores"][autor_id].get("nombre", "Desconocido")
+                nombre = self.datos_db["perfiles_autores"][autor_id].get("nombre", self._t("Desconocido"))
             item = QListWidgetItem(f"👤 {nombre}")
             item.setData(Qt.ItemDataRole.UserRole, autor_id)
             self.lista_autores_ui.addItem(item)
@@ -2827,7 +2726,7 @@ class BlogNetWindow(QMainWindow):
             if art.get("id") in lapidas:
                 continue
             if art.get("autor") in seguidos:
-                item = QListWidgetItem(f"📄 {art.get('titulo', 'Sin título')}")
+                item = QListWidgetItem(f"📄 {art.get('titulo', self._t('Sin título'))}")
                 item.setData(Qt.ItemDataRole.UserRole, art)
                 self.lista_recientes_ui.addItem(item)
 
@@ -2901,7 +2800,7 @@ class BlogNetWindow(QMainWindow):
             self.db.guardar_articulo_guardado(art)
         self._poblar_listas_laterales()
         self._actualizar_barra_espacio()
-        self.lbl_titulo_lectura.setText(f"📥 Descargando: {art.get('titulo', '')}")
+        self.lbl_titulo_lectura.setText(f"📥 {self._t('Descargando:')} {art.get('titulo', '')}")
         self.actualizar_paginacion()
         # Reiniciar el timer: si pasan 3 segundos sin nuevos respaldos, se restaura el título
         self.timer_respaldo.start(3000)
@@ -2966,8 +2865,8 @@ class BlogNetWindow(QMainWindow):
             libro = epub.EpubBook()
             libro.set_identifier("blogp2p_export")
             libro.set_title(self._t("Colección de Blog P2P"))
-            libro.set_language("es")
-            libro.add_author(self.datos_db["config"].get("nombre_usuario", "Anónimo"))
+            libro.set_language(self.idioma_actual)
+            libro.add_author(self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")))
 
             capitulos = []
             for i, (aid, art) in enumerate(self.datos_db["articulos_guardados"].items()):
@@ -2975,7 +2874,7 @@ class BlogNetWindow(QMainWindow):
                 contenido = art.get("contenido", {})
                 html = contenido.get("html", f"<p>{contenido.get('texto', '')}</p>")
                 
-                c = epub.EpubHtml(title=titulo, file_name=f'cap_{i}.xhtml', lang='es')
+                c = epub.EpubHtml(title=titulo, file_name=f'cap_{i}.xhtml', lang=self.idioma_actual)
                 c.content = f"<h1>{titulo}</h1>{html}"
                 libro.add_item(c)
                 capitulos.append(c)
@@ -3053,12 +2952,12 @@ class BlogNetWindow(QMainWindow):
                 
         # 3. NUEVO: Si el artículo es MÍO, notificar el "Me gusta"
         if aid in self.datos_db["mis_articulos"]:
-            nombre_peer = self.datos_db["perfiles_autores"].get(peer, {}).get("nombre", "Alguien")
-            titulo_art = self.datos_db["mis_articulos"][aid].get("titulo", "tu artículo")
+            nombre_peer = self.datos_db["perfiles_autores"].get(peer, {}).get("nombre", self._t("Alguien"))
+            titulo_art = self.datos_db["mis_articulos"][aid].get("titulo", self._t("tu artículo"))
             notif = {
                 "tipo": "like",
                 "articulo_id": aid,
-                "titulo": f"⭐ A {nombre_peer} le gustó tu artículo: {titulo_art}",
+                "titulo": titulo_art,
                 "autor": peer,
                 "autor_nombre": nombre_peer
             }
@@ -3088,7 +2987,7 @@ class BlogNetWindow(QMainWindow):
         if autor_id not in self.datos_db["perfiles_autores"]:
             nombre = self._t("Desconocido")
             if self.articulo_actual and self.articulo_actual.get("autor") == autor_id:
-                nombre = self.articulo_actual.get("autor_nombre", "Desconocido")
+                nombre = self.articulo_actual.get("autor_nombre", self._t("Desconocido"))
             self.datos_db["perfiles_autores"][autor_id] = {"nombre": nombre}
             if self.db:
                 self.db.cursor.execute("INSERT OR REPLACE INTO perfiles (id, datos) VALUES (?, ?)", 
@@ -3133,14 +3032,14 @@ class BlogNetWindow(QMainWindow):
                 pass
             
             # Mostrar estado visual en "Leyendo"
-            nombre_autor = self.datos_db["perfiles_autores"].get(autor_id, {}).get("nombre", "autor")
-            self.lbl_titulo_lectura.setText(f"📥 Descargando artículos de {nombre_autor}...")
+            nombre_autor = self.datos_db["perfiles_autores"].get(autor_id, {}).get("nombre", self._t("autor"))
+            self.lbl_titulo_lectura.setText(f"📥 {self._t('Descargando artículos de')} {nombre_autor}...")
             self.tabs.setCurrentWidget(self.tab_leyendo)
 
         # 4. Avisar a la red (follow_ping)
         tipo = "respaldar" if respaldar else "seguir"
         self.network.publicar_follow_ping(autor_id, {
-            "nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"),
+            "nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")),
             "descripcion": self.datos_db["config"].get("mi_descripcion", ""),
             "tipo": tipo
         })
@@ -3182,7 +3081,7 @@ class BlogNetWindow(QMainWindow):
             if mi_nombre and mi_nombre in etiquetas_articulo and art["autor"] != self.network.local_id:
                 notif = {
                     "articulo_id": art["id"], "titulo": art["titulo"],
-                    "autor": art["autor"], "autor_nombre": art.get("autor_nombre", "Desconocido")
+                    "autor": art["autor"], "autor_nombre": art.get("autor_nombre", self._t("Desconocido"))
                 }
                 if "notificaciones_etiquetas" not in self.datos_db["config"]:
                     self.datos_db["config"]["notificaciones_etiquetas"] = []
@@ -3266,9 +3165,9 @@ class BlogNetWindow(QMainWindow):
                 notif = {
                     "tipo": "mencion",
                     "articulo_id": data.get("articulo_id"),
-                    "titulo": f"📢 {data.get('autor_nombre', 'Alguien')} te mencionó en: {data.get('titulo', '')}",
+                    "titulo": data.get("titulo", ""),
                     "autor": data.get("autor"),
-                    "autor_nombre": data.get("autor_nombre", "Desconocido")
+                    "autor_nombre": data.get("autor_nombre", self._t("Desconocido"))
                 }
                 if "notificaciones_etiquetas" not in self.datos_db["config"]:
                     self.datos_db["config"]["notificaciones_etiquetas"] = []
@@ -3289,7 +3188,7 @@ class BlogNetWindow(QMainWindow):
                     "titulo": data.get("titulo", ""),
                     "descripcion": data.get("descripcion", ""),
                     "autor": data.get("autor", ""),
-                    "autor_nombre": data.get("autor_nombre", "Anónimo"),
+                    "autor_nombre": data.get("autor_nombre", self._t("Anónimo")),
                     "articulos": []  # Se llenará cuando se abra la colección
                 }
                 if self.db:
@@ -3305,9 +3204,10 @@ class BlogNetWindow(QMainWindow):
             notif = {
                 "tipo": "coleccion",
                 "articulo_id": data.get("articulo_id"),
-                "titulo": f"📚 Te incluyeron en la colección: {data.get('coleccion_titulo', '')} - Artículo: {data.get('titulo', '')}",
+                "titulo": data.get("titulo", ""),
+                "coleccion_titulo": data.get("coleccion_titulo", ""),
                 "autor": data.get("autor"),
-                "autor_nombre": data.get("autor_nombre", "Desconocido")
+                "autor_nombre": data.get("autor_nombre", self._t("Desconocido"))
             }
             if "notificaciones_etiquetas" not in self.datos_db["config"]:
                 self.datos_db["config"]["notificaciones_etiquetas"] = []
@@ -3318,8 +3218,12 @@ class BlogNetWindow(QMainWindow):
             self.tabs.setTabText(5, self._t("Avisos (¡Nuevo!)"))
             return
         if art.get("is_follow_ping"):
-            msg = f"👤 {art.get('nombre')} {self._t('te ha empezado a')} {self._t(art.get('tipo', 'seguir'))}"
-            notif = {"tipo": "seguidor", "titulo": msg}
+            notif = {
+                "tipo": "seguidor",
+                "titulo": "",
+                "autor_nombre": art.get('nombre', self._t("Desconocido")),
+                "accion": art.get('tipo', 'seguir')
+            }
             if "notificaciones_etiquetas" not in self.datos_db["config"]:
                 self.datos_db["config"]["notificaciones_etiquetas"] = []
             self.datos_db["config"]["notificaciones_etiquetas"].append(notif)
@@ -3393,12 +3297,12 @@ class BlogNetWindow(QMainWindow):
 
             # 5. NUEVO: Notificar al autor si es un respaldo nuevo
             if tipo == "save" and aid in self.datos_db["mis_articulos"]:
-                nombre_peer = self.datos_db["perfiles_autores"].get(peer, {}).get("nombre", "Alguien")
-                titulo_art = self.datos_db["mis_articulos"][aid].get("titulo", "tu artículo")
+                nombre_peer = self.datos_db["perfiles_autores"].get(peer, {}).get("nombre", self._t("Alguien"))
+                titulo_art = self.datos_db["mis_articulos"][aid].get("titulo", self._t("tu artículo"))
                 notif = {
                     "tipo": "backup",
                     "articulo_id": aid,
-                    "titulo": f"🛡️ {nombre_peer} está respaldando tu artículo: {titulo_art}",
+                    "titulo": titulo_art,
                     "autor": peer,
                     "autor_nombre": nombre_peer
                 }
@@ -3821,7 +3725,7 @@ class BlogNetWindow(QMainWindow):
             anuncio_ligero = {
                 "id": col_id, "titulo": titulo, "descripcion": col["descripcion"],
                 "autor": self.network.local_id, 
-                "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo"),
+                "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")),
                 "num_articulos": len(seleccionados)
             }
             self.network.publicar_coleccion(anuncio_ligero)
@@ -3837,7 +3741,7 @@ class BlogNetWindow(QMainWindow):
                         "titulo": art_orig.get("titulo", ""),
                         "coleccion_titulo": titulo,
                         "autor": self.network.local_id,
-                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo")
+                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo"))
                     }
                     self.network.enviar_notificacion_coleccion(art_orig["autor"], notif)
             
@@ -3941,7 +3845,7 @@ class BlogNetWindow(QMainWindow):
                         "titulo": art_orig.get("titulo", ""),
                         "coleccion_titulo": titulo,
                         "autor": self.network.local_id,
-                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", "Anónimo")
+                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo"))
                     }
                     self.network.enviar_notificacion_coleccion(art_orig["autor"], notif)
             
@@ -4012,7 +3916,7 @@ class BlogNetWindow(QMainWindow):
         col = self.datos_db["mis_colecciones"].get(col_id)
         if not col: return
 
-        ruta, _ = QFileDialog.getSaveFileName(self, self._t("Guardar libro"), f"{col.get('titulo', 'Coleccion')}.epub", self._t("EPUB (*.epub)"))
+        ruta, _ = QFileDialog.getSaveFileName(self, self._t("Guardar libro"), f"{col.get('titulo', self._t('Colección'))}.epub", self._t("EPUB (*.epub)"))
         if not ruta: return
 
         try:
@@ -4020,7 +3924,7 @@ class BlogNetWindow(QMainWindow):
             libro = epub.EpubBook()
             libro.set_identifier(col_id)
             libro.set_title(col.get('titulo', self._t('Colección')))
-            libro.set_language("es")
+            libro.set_language(self.idioma_actual)
             libro.add_author(col.get('autor_nombre', self._t("Anónimo")))
 
             capitulos = []
@@ -4192,8 +4096,7 @@ class BlogNetWindow(QMainWindow):
             idioma_ui_nombre = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
             
             if (not self.idioma_lectura_actual or 
-                (self.idioma_lectura_actual != "original" and self.idioma_lectura_actual not in versiones) or
-                (self.idioma_lectura_actual == "original" and idioma_ui_nombre != idioma_original)):
+                (self.idioma_lectura_actual != "original" and self.idioma_lectura_actual not in versiones)):
                 
                 if idioma_ui_nombre == idioma_original:
                     self.idioma_lectura_actual = "original"
@@ -4218,7 +4121,7 @@ class BlogNetWindow(QMainWindow):
             self.idioma_lectura_actual = "original"
 
         if self.idioma_lectura_actual and self.idioma_lectura_actual != "original" and self.idioma_lectura_actual in versiones:
-            self.lbl_titulo_lectura.setText(versiones[self.idioma_lectura_actual].get("titulo", "Sin título"))
+            self.lbl_titulo_lectura.setText(versiones[self.idioma_lectura_actual].get("titulo", self._t("Sin título")))
             contenido = {
                 "html": versiones[self.idioma_lectura_actual].get("html", ""),
                 "texto": versiones[self.idioma_lectura_actual].get("texto", "")
@@ -4234,9 +4137,9 @@ class BlogNetWindow(QMainWindow):
         respuesta_html = ""
         if art.get("respuesta_a"):
             id_original = art.get("respuesta_a")
-            titulo_original = art.get("respuesta_a_titulo", "otro artículo")
-            autor_original = art.get("respuesta_a_autor_nombre", "Desconocido")
-            respuesta_html = f'<p style="text-align:left; font-size: 12px; color: #888; margin-bottom: 20px;">Este artículo es una respuesta a <a href="reply_to:{id_original}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{titulo_original}</a> de {autor_original}</p>'
+            titulo_original = art.get("respuesta_a_titulo", self._t("otro artículo"))
+            autor_original = art.get("respuesta_a_autor_nombre", self._t("Desconocido"))
+            respuesta_html = f'<p style="text-align:left; font-size: 12px; color: #888; margin-bottom: 20px;">{self._t("Este artículo es una respuesta a")} <a href="reply_to:{id_original}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{titulo_original}</a> {self._t("del autor")} {autor_original}</p>'
             
         serie_html = ""
         if art.get("serie_nombre") and art.get("serie_parte"):
@@ -4369,7 +4272,7 @@ class BlogNetWindow(QMainWindow):
                 autor_id = art.get("autor")
                 if autor_id:
                     if autor_id not in conteo:
-                        conteo[autor_id] = {"nombre": art.get("autor_nombre", "Desconocido"), "puntos": 0}
+                        conteo[autor_id] = {"nombre": art.get("autor_nombre", self._t("Desconocido")), "puntos": 0}
                     
                     # Fórmula de reputación
                     puntos = 1 # Por publicar
@@ -4404,13 +4307,13 @@ class BlogNetWindow(QMainWindow):
                 prev = anteriores.get(autor_id, 0)
                 crecimiento = cant - prev
                 if crecimiento > 0:
-                    conteo[autor_id] = {"nombre": self.datos_db["perfiles_autores"].get(autor_id, {}).get("nombre", "Desconocido"), "puntos": crecimiento}
+                    conteo[autor_id] = {"nombre": self.datos_db["perfiles_autores"].get(autor_id, {}).get("nombre", self._t("Desconocido")), "puntos": crecimiento}
                     
         top = sorted(conteo.items(), key=lambda x: x[1]["puntos"], reverse=True)[:10]
         for autor_id, datos in top:
             # Mostrar la insignia si es reputación, o el crecimiento si es ascenso
             if filtro == self._t("Reputación global"):
-                item = QListWidgetItem(f"📈 {datos['nombre']} ({datos['puntos']} pts)")
+                item = QListWidgetItem(f"📈 {datos['nombre']} ({datos['puntos']} {self._t('pts')})")
             else:
                 item = QListWidgetItem(f"📈 {datos['nombre']} (+{datos['puntos']})")
                 
@@ -4453,12 +4356,20 @@ class BlogNetWindow(QMainWindow):
                     self.db.cursor.execute("INSERT OR REPLACE INTO articulos_guardados (id, datos) VALUES (?, ?)", 
                                            (aid, json.dumps(self.datos_db["articulos_guardados"][aid], ensure_ascii=False)))
                     self.db.conn.commit()
+            # 1.5. Guardar en la base de datos local (persistente)
+            if "etiquetas_revocadas" not in self.datos_db["config"]: self.datos_db["config"]["etiquetas_revocadas"] = {}
+            if aid not in self.datos_db["config"]["etiquetas_revocadas"]: self.datos_db["config"]["etiquetas_revocadas"][aid] = []
+            if mi_nombre not in self.datos_db["config"]["etiquetas_revocadas"][aid]:
+                self.datos_db["config"]["etiquetas_revocadas"][aid].append(mi_nombre)
+            if self.db: self.db.guardar_kv("etiquetas_revocadas", self.datos_db["config"]["etiquetas_revocadas"])
+            
+            # 1.6. Actualizar la red localmente (para que el filtro actúe desde ya)
+            if aid not in self.network.tags_revocadas: self.network.tags_revocadas[aid] = []
+            if mi_nombre not in self.network.tags_revocadas[aid]: self.network.tags_revocadas[aid].append(mi_nombre)
 
             # 2. Firmar y avisar a la red
-            mensaje = {"id": aid, "nombre_a_quitar": mi_nombre}
             try:
-                self.network.node.broadcast_json("tag_revoked", mensaje)
-                print(f"🛡️ Revocación de identidad emitida desde Avisos para {aid}")
+                self.network.enviar_tag_revoked(aid, mi_nombre)
             except Exception as e:
                 print(f"Error al emitir revocación: {e}")
 
@@ -4526,10 +4437,10 @@ class BlogNetWindow(QMainWindow):
                 self.datos_db["config"]["etiquetas_revocadas"][aid].append(mi_nombre)
             if self.db: self.db.guardar_kv("etiquetas_revocadas", self.datos_db["config"]["etiquetas_revocadas"])
 
-            # 2. Emitir la orden a toda la red
+            # 2. Emitir la orden a toda la red (con firma)
             mensaje = {"id": aid, "nombre_a_quitar": mi_nombre}
             try: 
-                self.network.node.broadcast_json("tag_revoked", mensaje)
+                self.network.enviar_tag_revoked(aid, mi_nombre)
             except: pass
 
             # 3. Actualizar la red localmente (para que el filtro actúe desde ya)
