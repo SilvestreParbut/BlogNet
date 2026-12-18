@@ -4,6 +4,7 @@
 TRADUCCIONES = {
     "es": {
         "BlogNet — Red Descentralizada": "BlogNet — Red Descentralizada",
+        "Parte": "Parte", "de_serie": "de", "Volver a la parte anterior": "Volver a la parte anterior", "Leer siguiente parte": "Leer siguiente parte", "Cargando parte de la serie...": "Cargando parte de la serie...", "de": "de",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Colecciones de la comunidad</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.",
         "artículos": "artículos",
@@ -160,6 +161,7 @@ TRADUCCIONES = {
     },
     "en": {
         "BlogNet — Red Descentralizada": "BlogNet — Decentralized Network",
+        "Parte": "Part", "de_serie": "of", "Volver a la parte anterior": "Back to previous part", "Leer siguiente parte": "Read next part", "Cargando parte de la serie...": "Loading series part...", "de": "by",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Community Collections</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Explore the thematic collections created by other users. Each collection is a reading recommendation.",
         "artículos": "articles",
@@ -316,6 +318,7 @@ TRADUCCIONES = {
     },
     "fr": {
         "BlogNet — Red Descentralizada": "BlogNet — Réseau Décentralisé",
+        "Parte": "Partie", "de_serie": "sur", "Volver a la parte anterior": "Retour à la partie précédente", "Leer siguiente parte": "Lire la partie suivante", "Cargando parte de la serie...": "Chargement de la partie de la série...", "de": "de",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Collections de la communauté</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Explorez les collections thématiques créées par d'autres utilisateurs. Chaque collection est une recommandation de lecture.",
         "artículos": "articles",
@@ -562,6 +565,7 @@ TRADUCCIONES = {
     },
     "de": {
         "BlogNet — Red Descentralizada": "BlogNet — Dezentrales Netzwerk",
+        "Parte": "Teil", "de_serie": "von", "Volver a la parte anterior": "Zurück zum vorherigen Teil", "Leer siguiente parte": "Nächsten Teil lesen", "Cargando parte de la serie...": "Serienteil wird geladen...", "de": "von",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Community-Sammlungen</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Entdecken Sie die thematischen Sammlungen anderer Benutzer. Jede Sammlung ist eine Leseempfehlung.",
         "artículos": "Artikel",
@@ -645,6 +649,7 @@ TRADUCCIONES = {
     },
     "it": {
         "BlogNet — Red Descentralizada": "BlogNet — Rete Decentralizzata",
+        "Parte": "Parte", "de_serie": "di", "Volver a la parte anterior": "Torna alla parte precedente", "Leer siguiente parte": "Leggi la parte successiva", "Cargando parte de la serie...": "Caricamento parte della serie...", "de": "di",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Collezioni della comunità</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Esplora le collezioni tematiche create da altri utenti. Ogni collezione è una raccomandazione di lettura.",
         "artículos": "articoli",
@@ -784,6 +789,7 @@ TRADUCCIONES = {
     },
     "pt": {
         "BlogNet — Red Descentralizada": "BlogNet — Rede Descentralizada",
+        "Parte": "Parte", "de_serie": "de", "Volver a la parte anterior": "Voltar à parte anterior", "Leer siguiente parte": "Ler próxima parte", "Cargando parte de la serie...": "Carregando parte da série...", "de": "de",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Coleções da comunidade</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Explore as coleções temáticas criadas por outros usuários. Cada coleção é uma recomendação de leitura.",
         "artículos": "artigos",
@@ -940,6 +946,7 @@ TRADUCCIONES = {
     },
     "ru": {
         "BlogNet — Red Descentralizada": "BlogNet — Децентрализованная сеть",
+        "Parte": "Часть", "de_serie": "из", "Volver a la parte anterior": "Вернуться к предыдущей части", "Leer siguiente parte": "Читать следующую часть", "Cargando parte de la serie...": "Загрузка части серии...", "de": "от",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Коллекции сообщества</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Изучите тематические коллекции других пользователей. Каждая коллекция — это рекомендация для чтения.",
         "artículos": "статьи",
@@ -1079,6 +1086,7 @@ TRADUCCIONES = {
     },
     "ar": {
         "BlogNet — Red Descentralizada": "BlogNet — شبكة لامركزية",
+        "Parte": "الجزء", "de_serie": "من", "Volver a la parte anterior": "العودة إلى الجزء السابق", "Leer siguiente parte": "قراءة الجزء التالي", "Cargando parte de la serie...": "جاري تحميل جزء السلسلة...", "de": "بواسطة",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 مجموعات المجتمع</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "استكشف المجموعات الموضوعية التي أنشأها مستخدمون آخرون. كل مجموعة هي توصية للقراءة.",
         "artículos": "مقالات",
@@ -1235,6 +1243,7 @@ TRADUCCIONES = {
     },
     "no": {
         "BlogNet — Red Descentralizada": "BlogNet — Desentralisert Nettverk",
+        "Parte": "Del", "de_serie": "av", "Volver a la parte anterior": "Tilbake til forrige del", "Leer siguiente parte": "Les neste del", "Cargando parte de la serie...": "Laster inn seriedel...", "de": "av",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Fellesskapsamlinger</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Utforsk de tematiske samlingene laget av andre brukere. Hver samling er en leseanbefaling.",
         "artículos": "artikler",
@@ -1391,6 +1400,7 @@ TRADUCCIONES = {
     },
     "sv": {
         "BlogNet — Red Descentralizada": "BlogNet — Decentraliserat Nätverk",
+        "Parte": "Del", "de_serie": "av", "Volver a la parte anterior": "Tillbaka till föregående del", "Leer siguiente parte": "Läs nästa del", "Cargando parte de la serie...": "Laddar seriesdel...", "de": "av",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Community-samlingar</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Utforska de tematiska samlingarna skapade av andra användare. Varje samling är en läsrekommendation.",
         "artículos": "artiklar",
@@ -1547,6 +1557,7 @@ TRADUCCIONES = {
     },
     "da": {
         "BlogNet — Red Descentralizada": "BlogNet — Decentraliseret Netværk",
+        "Parte": "Del", "de_serie": "af", "Volver a la parte anterior": "Tilbage til forrige del", "Leer siguiente parte": "Læs næste del", "Cargando parte de la serie...": "Indlæser seriedel...", "de": "af",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Fællesskabssamlinger</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Udforsk de tematiske samlinger oprettet af andre brugere. Hver samling er en læseanbefaling.",
         "artículos": "artikler",
@@ -1703,6 +1714,7 @@ TRADUCCIONES = {
     },
     "ro": {
         "BlogNet — Red Descentralizada": "BlogNet — Rețea Descentralizată",
+        "Parte": "Partea", "de_serie": "din", "Volver a la parte anterior": "Înapoi la partea anterioară", "Leer siguiente parte": "Citește partea următoare", "Cargando parte de la serie...": "Se încarcă partea seriei...", "de": "de",
         "<b>📚 Colecciones de la comunidad</b>": "<b>📚 Colecții ale comunității</b>",
         "Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas.": "Explorează colecțiile tematice create de alți utilizatori. Fiecare colecție este o recomandare de lectură.",
         "artículos": "articole",

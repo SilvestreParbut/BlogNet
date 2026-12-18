@@ -18,7 +18,7 @@ import qtawesome as qta
 class ArticleCard(QFrame):
     clicked = pyqtSignal(dict)
 
-    def __init__(self, art, full_art=None, idioma="es", respuestas_count=0):
+    def __init__(self, art, full_art=None, idioma="es", respuestas_count=0, serie_total=0):
         self._t = lambda texto: TRADUCCIONES.get(idioma, {}).get(texto, texto)
         super().__init__()
         self.art = art
@@ -80,6 +80,19 @@ class ArticleCard(QFrame):
         lbl_titulo.setMaximumHeight(80)
         lbl_titulo.setObjectName("lblTituloCard")
         text_layout.addWidget(lbl_titulo)
+
+        # --- BADGE DE SERIE ---
+        if art.get("serie_nombre"):
+            serie_nombre = str(art["serie_nombre"]).strip()
+            parte = art.get("serie_parte", 1)
+            if serie_total and serie_total > 0:
+                badge_text = f'{self._t("Parte")} {parte} {self._t("de_serie")} {serie_total} · {serie_nombre}'
+            else:
+                badge_text = f'{self._t("Parte")} {parte} · {serie_nombre}'
+            lbl_serie = QLabel(badge_text)
+            lbl_serie.setObjectName("lblSerieCard")
+            lbl_serie.setWordWrap(True)
+            text_layout.addWidget(lbl_serie)
 
         # --- SNIPPET ---
         if art.get("respuesta_a"):
@@ -340,6 +353,7 @@ class BlogNetWindow(QMainWindow):
                 QLabel#lblTituloCard {{ color: #ffffff; }}
                 QLabel#lblSnippet {{ color: #bbb; font-style: italic; font-size: 14px; }}
                 QLabel#lblMetricas {{ color: #b0b0b0; font-size: 11px; margin-top: 5px; }}
+                QLabel#lblSerieCard {{ color: #a8a8a8; font-size: 12px; font-weight: normal; }}
                 QLabel#lblContadorPalabras {{ color: #ffffff; font-style: italic; font-size: 12px; padding: 4px; }}
                 QLabel#lblTituloLectura {{ font-size: 22px; font-weight: bold; color: #ffffff; margin-bottom: 5px; }}
                 QLabel#lblRespaldos {{ color: #4caf50; font-weight: bold; font-size: 11px; border: 1px solid #4caf50; border-radius: 4px; padding: 2px 6px; }}
@@ -376,6 +390,7 @@ class BlogNetWindow(QMainWindow):
                 QLabel#lblTituloCard {{ color: #000; }}
                 QLabel#lblSnippet {{ color: #444; font-style: italic; font-size: 14px; }}
                 QLabel#lblMetricas {{ color: #555555; font-size: 11px; margin-top: 5px; }}
+                QLabel#lblSerieCard {{ color: #666666; font-size: 12px; font-weight: normal; }}
                 QLabel#lblContadorPalabras {{ color: #000000; font-style: italic; font-size: 12px; padding: 4px; }}
                 QLabel#lblTituloLectura {{ font-size: 22px; font-weight: bold; color: #000; margin-bottom: 5px; }}
                 QLabel#lblRespaldos {{ color: #2e7d32; font-weight: bold; font-size: 11px; border: 1px solid #2e7d32; border-radius: 4px; padding: 2px 6px; }}
@@ -434,10 +449,15 @@ class BlogNetWindow(QMainWindow):
         self.is_dark_mode = not self.is_dark_mode
         self._aplicar_estilo()
         self._actualizar_iconos_toolbar()
+        self._renderizar_panel_derecho()
 
     def _construir_tab_descubrir(self):
-        layout = QHBoxLayout(self.tab_descubrir)
-        layout.setContentsMargins(20, 20, 20, 20)
+        layout_principal = QVBoxLayout(self.tab_descubrir)
+        layout_principal.setContentsMargins(20, 20, 20, 20)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(4)
+        splitter.setChildrenCollapsible(False)
 
         # --- COLUMNA IZQUIERDA (2/3) ---
         col_izq = QWidget()
@@ -500,7 +520,7 @@ class BlogNetWindow(QMainWindow):
         layout_pag.addWidget(self.btn_pag_sig)
         layout_izq.addLayout(layout_pag)
 
-        layout.addWidget(col_izq, stretch=2)
+        splitter.addWidget(col_izq)
 
         # --- COLUMNA DERECHA (1/3) DINÁMICA ---
         col_der = QWidget()
@@ -510,7 +530,8 @@ class BlogNetWindow(QMainWindow):
         # Botón de configuración (engranaje)
         btn_config_layout = QHBoxLayout()
         btn_config_layout.addStretch()
-        self.btn_config_widgets = QPushButton("⚙️")
+        self.btn_config_widgets = QToolButton()
+        self.btn_config_widgets.setIcon(qta.icon('fa5s.cog', color='black' if not self.is_dark_mode else 'white'))
         self.btn_config_widgets.setToolTip(self._t("Configurar panel lateral"))
         self.btn_config_widgets.setFixedSize(30, 30)
         self.btn_config_widgets.clicked.connect(self._abrir_configuracion_widgets)
@@ -524,7 +545,11 @@ class BlogNetWindow(QMainWindow):
         self.widgets_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.layout_der.addWidget(self.widgets_container, stretch=1)
         
-        layout.addWidget(col_der, stretch=1)
+        splitter.addWidget(col_der)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([800, 380])
+        layout_principal.addWidget(splitter)
         
         # Renderizar los widgets guardados
         self._renderizar_panel_derecho()
@@ -599,12 +624,13 @@ class BlogNetWindow(QMainWindow):
                             if sub.widget(): sub.widget().deleteLater()
         
         activos = self.datos_db["config"].get("widgets_panel", ["articulos", "temas", "conversaciones"])
+        panel_color = '#e0e0e0' if self.is_dark_mode else '#333333'
         
         # Orden de visualización
         if "articulos" in activos:
             layout_art = QHBoxLayout()
             icon_art = QLabel()
-            icon_art.setPixmap(qta.icon('fa5s.star', color='#D4AF37').pixmap(16, 16))
+            icon_art.setPixmap(qta.icon('fa5s.star', color=panel_color).pixmap(16, 16))
             layout_art.addWidget(icon_art)
             lbl_art = QLabel(self._t("Artículos más valorados"))
             lbl_art.setStyleSheet("font-weight: bold;")
@@ -620,7 +646,7 @@ class BlogNetWindow(QMainWindow):
         if "temas" in activos:
             layout_tem = QHBoxLayout()
             icon_tem = QLabel()
-            icon_tem.setPixmap(qta.icon('fa5s.fire', color='#d9534f').pixmap(16, 16))
+            icon_tem.setPixmap(qta.icon('fa5s.fire', color=panel_color).pixmap(16, 16))
             layout_tem.addWidget(icon_tem)
             lbl_tem = QLabel(self._t("Temas populares"))
             lbl_tem.setStyleSheet("font-weight: bold;")
@@ -641,7 +667,7 @@ class BlogNetWindow(QMainWindow):
         if "autores" in activos:
             layout_aut = QHBoxLayout()
             icon_aut = QLabel()
-            icon_aut.setPixmap(qta.icon('fa5s.user', color='#005a9e').pixmap(16, 16))
+            icon_aut.setPixmap(qta.icon('fa5s.user', color=panel_color).pixmap(16, 16))
             layout_aut.addWidget(icon_aut)
             lbl_aut = QLabel(self._t("Autores destacados"))
             lbl_aut.setStyleSheet("font-weight: bold;")
@@ -661,7 +687,7 @@ class BlogNetWindow(QMainWindow):
         if "colecciones" in activos:
             layout_col = QHBoxLayout()
             icon_col = QLabel()
-            icon_col.setPixmap(qta.icon('fa5s.book', color='#4caf50').pixmap(16, 16))
+            icon_col.setPixmap(qta.icon('fa5s.book', color=panel_color).pixmap(16, 16))
             layout_col.addWidget(icon_col)
             lbl_col = QLabel(self._t("Colecciones destacadas"))
             lbl_col.setStyleSheet("font-weight: bold;")
@@ -677,7 +703,7 @@ class BlogNetWindow(QMainWindow):
         if "conversaciones" in activos:
             layout_con = QHBoxLayout()
             icon_con = QLabel()
-            icon_con.setPixmap(qta.icon('fa5s.comments', color='#005a9e').pixmap(16, 16))
+            icon_con.setPixmap(qta.icon('fa5s.comments', color=panel_color).pixmap(16, 16))
             layout_con.addWidget(icon_con)
             lbl_con = QLabel(self._t("Conversaciones"))
             lbl_con.setStyleSheet("font-weight: bold;")
@@ -1425,6 +1451,10 @@ class BlogNetWindow(QMainWindow):
         # NUEVO: Actualizar el botón de refrescar red
         if hasattr(self, 'btn_actualizar_red'):
             self.btn_actualizar_red.setIcon(qta.icon('fa5s.sync-alt', color=color))
+        
+        # Actualizar el botón de configuración del panel
+        if hasattr(self, 'btn_config_widgets'):
+            self.btn_config_widgets.setIcon(qta.icon('fa5s.cog', color=color))
 
     def _formato_negrita(self):
         fmt = QTextCharFormat()
@@ -1789,14 +1819,16 @@ class BlogNetWindow(QMainWindow):
         serie_nombre = self.entrada_serie_ui.text().strip()
         datos_serie = {}
         if serie_nombre:
+            articulos_serie = [
+                a for a in self.datos_db["mis_articulos"].values()
+                if str(a.get("serie_nombre", "")).strip().lower() == serie_nombre.lower()
+                and a.get("autor") == self.network.local_id
+            ]
             if self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
-                # Si editamos, mantenemos la parte que ya tenía
                 parte = self.datos_db["mis_articulos"][self.editando_id].get("serie_parte", 1)
             else:
-                # Si es nuevo, calculamos cuántos artículos de esta serie ya existen
-                articulos_serie = [a for a in self.datos_db["mis_articulos"].values() if a.get("serie_nombre") == serie_nombre and a.get("autor") == self.network.local_id]
-                parte = len(articulos_serie) + 1
-            
+                partes_existentes = [a.get("serie_parte", 0) for a in articulos_serie if isinstance(a.get("serie_parte"), int)]
+                parte = max(partes_existentes, default=0) + 1
             datos_serie = {
                 "serie_nombre": serie_nombre,
                 "serie_parte": parte
@@ -3494,6 +3526,14 @@ class BlogNetWindow(QMainWindow):
 
         self.lbl_paginacion.setText(self._t("Página {pag} de {total_pags}, mostrando {mostrando} de {total} artículos").format(pag=self.pagina_actual, total_pags=total_pags, mostrando=min(total, self.articulos_por_pagina), total=total))
 
+        # Contar series para mostrar "Parte X de Y" en las tarjetas
+        series_totales = {}
+        for a in self.datos_db["articulos_descubiertos"]:
+            sn = str(a.get("serie_nombre", "")).strip().lower()
+            if sn:
+                key = (sn, a.get("autor"))
+                series_totales[key] = series_totales.get(key, 0) + 1
+
         for art in art_filtrados[inicio:fin]:
             full_art = next((a for a in self.datos_db["articulos_guardados"].values() if a["id"] == art["id"]), None)
             if not full_art:
@@ -3502,7 +3542,12 @@ class BlogNetWindow(QMainWindow):
             # NUEVO: Contar cuántas respuestas tiene este artículo en los datos locales
             respuestas_count = sum(1 for a in self.datos_db["articulos_descubiertos"] if a.get("respuesta_a") == art["id"])
             
-            card = ArticleCard(art, full_art, self.idioma_actual, respuestas_count)
+            serie_total = 0
+            if art.get("serie_nombre"):
+                sn_key = (str(art.get("serie_nombre", "")).strip().lower(), art.get("autor"))
+                serie_total = series_totales.get(sn_key, 1)
+            
+            card = ArticleCard(art, full_art, self.idioma_actual, respuestas_count, serie_total=serie_total)
             card.clicked.connect(self.abrir_articulo)
             self.layout_tarjetas.addWidget(card)
             
@@ -4142,23 +4187,45 @@ class BlogNetWindow(QMainWindow):
             respuesta_html = f'<p style="text-align:left; font-size: 12px; color: #888; margin-bottom: 20px;">{self._t("Este artículo es una respuesta a")} <a href="reply_to:{id_original}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{titulo_original}</a> {self._t("del autor")} {autor_original}</p>'
             
         serie_html = ""
-        if art.get("serie_nombre") and art.get("serie_parte"):
-            serie_nombre = art["serie_nombre"]
-            parte = art["serie_parte"]
+        prev_serie_link = ""
+        next_serie_link = ""
+        if art.get("serie_nombre"):
+            serie_nombre = str(art["serie_nombre"]).strip()
             todos_los_arts = list(self.datos_db["mis_articulos"].values()) + list(self.datos_db["articulos_guardados"].values()) + self.datos_db["articulos_descubiertos"]
-            serie_arts = [a for a in todos_los_arts if a.get("serie_nombre") == serie_nombre and a.get("autor") == art.get("autor")]
-            serie_arts = {a["id"]: a for a in serie_arts}.values()
-            total = max([a.get("serie_parte", 1) for a in serie_arts]) if serie_arts else parte
+            serie_arts_dict = {}
+            for a in todos_los_arts:
+                if not a.get("id"):
+                    continue
+                if str(a.get("serie_nombre", "")).strip().lower() == serie_nombre.lower() and a.get("autor") == art.get("autor"):
+                    serie_arts_dict[a["id"]] = a
+            serie_arts = list(serie_arts_dict.values())
+            
+            def _ts_serie(a):
+                try:
+                    return int(str(a.get("id", "0")).split("-")[-1])
+                except:
+                    return 0
+            
+            partes_raw = [a.get("serie_parte", 0) for a in serie_arts]
+            if len(serie_arts) > 1 and len(set(partes_raw)) == len(partes_raw) and all(isinstance(p, int) and p > 0 for p in partes_raw):
+                serie_arts.sort(key=lambda a: (a.get("serie_parte", 0), _ts_serie(a)))
+            else:
+                serie_arts.sort(key=_ts_serie)
+            
+            total = len(serie_arts)
+            try:
+                idx = next(i for i, a in enumerate(serie_arts) if a.get("id") == art.get("id"))
+            except StopIteration:
+                idx = 0
+            parte = idx + 1
+            prev_id = serie_arts[idx - 1]["id"] if idx > 0 else None
+            next_id = serie_arts[idx + 1]["id"] if idx < total - 1 else None
 
-            serie_html = f'<div style="background-color: #eef; border-left: 4px solid #005a9e; padding: 10px; margin-bottom: 20px;"><p style="margin:0; font-size: 14px; font-weight: bold; color: #005a9e;">📚 {self._t("Parte")} {parte} {self._t("de")} {total}: {serie_nombre}</p>'
-            prev_id = next((a["id"] for a in serie_arts if a.get("serie_parte") == parte - 1), None)
-            next_id = next((a["id"] for a in serie_arts if a.get("serie_parte") == parte + 1), None)
-
+            serie_html = f'<div style="background-color: #eef; border-left: 4px solid #005a9e; padding: 10px; margin-bottom: 20px;"><p style="margin:0; font-size: 14px; font-weight: bold; color: #005a9e;">» {self._t("Parte")} {parte} {self._t("de_serie")} {total}: {serie_nombre}</p></div>'
             if prev_id:
-                serie_html += f'<p style="margin: 5px 0 0 0;"><a href="serie:{prev_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {self._t("Volver a la parte anterior")}</a></p>'
+                prev_serie_link = f'<p><a href="serie:{prev_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {self._t("Volver a la parte anterior")}</a></p>'
             if next_id:
-                serie_html += f'<p style="margin: 5px 0 0 0; text-align:right;"><a href="serie:{next_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{self._t("Leer siguiente parte")} ▶</a></p>'
-            serie_html += '</div>'
+                next_serie_link = f'<br><p style="text-align:right;"><a href="serie:{next_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{self._t("Leer siguiente parte")} ▶</a></p>'
 
         self.texto_lectura.clear()
         
@@ -4192,7 +4259,7 @@ class BlogNetWindow(QMainWindow):
                     next_link = f'<br><p style="text-align:right;"><a href="next_art" style="color:#005a9e; font-weight:bold; text-decoration:none;">{texto_next} ▶</a></p>'
                     html_final += next_link
             else:
-                html_final = firma_html + respuesta_html + serie_html + html_articulo
+                html_final = firma_html + prev_serie_link + respuesta_html + serie_html + html_articulo + next_serie_link
                 
             self.texto_lectura.setHtml(html_final)
             
