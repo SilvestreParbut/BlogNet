@@ -2,7 +2,7 @@ from PyQt6.QtWidgets import (QMainWindow, QTabWidget, QWidget, QVBoxLayout,
                              QHBoxLayout, QLabel, QPushButton, QLineEdit, 
                              QComboBox, QListWidget, QTextEdit, QSplitter, 
                              QScrollArea, QFrame, QListWidgetItem, QGridLayout, 
-                             QFileDialog, QMessageBox, QToolBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QToolButton, QProgressBar, QDialog, QInputDialog, QCheckBox, QMenu)
+                             QFileDialog, QMessageBox, QToolBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QToolButton, QProgressBar, QDialog, QInputDialog, QCheckBox, QMenu, QSpinBox)
 from PyQt6.QtCore import Qt, pyqtSignal, QSize
 from PyQt6.QtGui import QFont, QTextCursor, QTextCharFormat, QTextBlockFormat, QImage, QTextImageFormat, QPixmap, QAction, QIcon
 from config import TEMATICAS, IDIOMAS, MAPEO_IDIOMAS
@@ -12,13 +12,15 @@ import os
 import base64
 import re
 import json
+from urllib.parse import quote, unquote
 import qtawesome as qta
 
 # --- CLASE PARA LAS TARJETAS ESTILO MEDIUM ---
 class ArticleCard(QFrame):
     clicked = pyqtSignal(dict)
+    serie_clicked = pyqtSignal(str, str)
 
-    def __init__(self, art, full_art=None, idioma="es", respuestas_count=0, serie_total=0):
+    def __init__(self, art, full_art=None, idioma="es", respuestas_count=0, serie_total=0, serie_parte_display=0):
         self._t = lambda texto: TRADUCCIONES.get(idioma, {}).get(texto, texto)
         super().__init__()
         self.art = art
@@ -63,15 +65,22 @@ class ArticleCard(QFrame):
         
         titulo_mostrar = art.get("titulo", self._t("Sin título"))
         contenido_mostrar = full_art.get("contenido", {}) if full_art else {}
+        serie_nombre_display = art.get("serie_nombre", "")
         
         if idioma_ui_nombre == idioma_original:
             pass
         elif idioma in versiones:
             titulo_mostrar = versiones[idioma].get("titulo", titulo_mostrar)
             contenido_mostrar = {"html": versiones[idioma].get("html", ""), "texto": versiones[idioma].get("texto", "")}
+            _v_sn = versiones[idioma].get("serie_nombre", "").strip()
+            if _v_sn:
+                serie_nombre_display = _v_sn
         elif "en" in versiones:
             titulo_mostrar = versiones["en"].get("titulo", titulo_mostrar)
             contenido_mostrar = {"html": versiones["en"].get("html", ""), "texto": versiones["en"].get("texto", "")}
+            _v_sn = versiones["en"].get("serie_nombre", "").strip()
+            if _v_sn:
+                serie_nombre_display = _v_sn
 
         lbl_titulo = QLabel(titulo_mostrar)
         font_titulo = QFont("Helvetica", 18, QFont.Weight.Bold)
@@ -83,15 +92,16 @@ class ArticleCard(QFrame):
 
         # --- BADGE DE SERIE ---
         if art.get("serie_nombre"):
-            serie_nombre = str(art["serie_nombre"]).strip()
-            parte = art.get("serie_parte", 1)
+            parte = serie_parte_display if serie_parte_display > 0 else art.get("serie_parte", 1)
             if serie_total and serie_total > 0:
-                badge_text = f'{self._t("Parte")} {parte} {self._t("de_serie")} {serie_total} · {serie_nombre}'
+                badge_text = f'{self._t("Parte")} {parte} {self._t("de_serie")} {serie_total} · {serie_nombre_display}'
             else:
-                badge_text = f'{self._t("Parte")} {parte} · {serie_nombre}'
+                badge_text = f'{self._t("Parte")} {parte} · {serie_nombre_display}'
             lbl_serie = QLabel(badge_text)
             lbl_serie.setObjectName("lblSerieCard")
             lbl_serie.setWordWrap(True)
+            lbl_serie.setCursor(Qt.CursorShape.PointingHandCursor)
+            lbl_serie.mousePressEvent = self._on_serie_click
             text_layout.addWidget(lbl_serie)
 
         # --- SNIPPET ---
@@ -174,6 +184,11 @@ class ArticleCard(QFrame):
             except Exception:
                 pass
 
+    def _on_serie_click(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.serie_clicked.emit(self.art.get("autor", ""), str(self.art.get("serie_nombre", "")).strip())
+        event.accept()
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self.art)
@@ -224,6 +239,7 @@ class BlogNetWindow(QMainWindow):
         self.versiones_traduccion = {}
         self.html_original_edicion = None
         self.titulo_original_edicion = None
+        self.serie_original_edicion = None
         # Temporizador para medir el tiempo de lectura
         from PyQt6.QtCore import QTimer
         self.timer_lectura = QTimer(self)
@@ -327,9 +343,77 @@ class BlogNetWindow(QMainWindow):
         # Si el usuario entra a la pestaña de Avisos (índice 5), quitamos el (¡Nuevo!)
         if index == 5:
             self.tabs.setTabText(5, self._t("Avisos"))
+        if index == 2:  # Redactar
+            self._poblar_series_existentes()
 
     def _t(self, texto):
         return TRADUCCIONES.get(self.idioma_actual, {}).get(texto, texto)
+
+    def _serie_traducida(self, art):
+        sn_orig = str(art.get("serie_nombre", "")).strip()
+        if not sn_orig: return ""
+        idioma_orig = art.get("idioma", "Español")
+        idioma_ui_nombre = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
+        versiones = art.get("versiones", {})
+        if idioma_ui_nombre == idioma_orig:
+            return sn_orig
+        if self.idioma_actual in versiones:
+            v = str(versiones[self.idioma_actual].get("serie_nombre", "")).strip()
+            if v: return v
+        if "en" in versiones:
+            v = str(versiones["en"].get("serie_nombre", "")).strip()
+            if v: return v
+        return sn_orig
+
+    def _serie_nombre_para_idioma(self, serie_orig, arts):
+        idioma_ui_nombre = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
+        for art in arts:
+            if art.get("idioma", "Español") == idioma_ui_nombre:
+                sn = str(art.get("serie_nombre", "")).strip()
+                if sn: return sn
+            versiones = art.get("versiones", {})
+            if self.idioma_actual in versiones:
+                sn = str(versiones[self.idioma_actual].get("serie_nombre", "")).strip()
+                if sn: return sn
+            if "en" in versiones:
+                sn = str(versiones["en"].get("serie_nombre", "")).strip()
+                if sn: return sn
+        return serie_orig
+
+    def _coleccion_titulo_para_idioma(self, col):
+        titulo_orig = col.get("titulo", "")
+        idioma_orig = col.get("idioma", "Español")
+        idioma_ui_nombre = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
+        versiones = col.get("versiones", {})
+        if idioma_ui_nombre == idioma_orig or not versiones:
+            return titulo_orig
+        if self.idioma_actual in versiones:
+            t = str(versiones[self.idioma_actual].get("titulo", "")).strip()
+            if t: return t
+        if "en" in versiones:
+            t = str(versiones["en"].get("titulo", "")).strip()
+            if t: return t
+        return titulo_orig
+
+    def _coleccion_desc_para_idioma(self, col):
+        desc_orig = col.get("descripcion", "")
+        idioma_orig = col.get("idioma", "Español")
+        idioma_ui_nombre = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
+        versiones = col.get("versiones", {})
+        if idioma_ui_nombre == idioma_orig or not versiones:
+            return desc_orig
+        if self.idioma_actual in versiones:
+            d = str(versiones[self.idioma_actual].get("descripcion", "")).strip()
+            if d: return d
+        if "en" in versiones:
+            d = str(versiones["en"].get("descripcion", "")).strip()
+            if d: return d
+        return desc_orig
+
+    def _abrir_serie_en_perfil(self, autor_id, serie_nombre):
+        if not autor_id or not serie_nombre: return
+        self.tabs.setCurrentWidget(self.tab_autores)
+        self._abrir_perfil_autor(autor_id, highlight_series=serie_nombre)
 
     def _aplicar_estilo(self):
         # Actualizar el tamaño de fuente del editor de redacción
@@ -827,7 +911,8 @@ class BlogNetWindow(QMainWindow):
         cols = list(self.datos_db.get("mis_colecciones", {}).values()) + list(self.datos_db.get("colecciones_descubiertas", {}).values())
         cols.sort(key=lambda x: len(x.get("articulos", [])), reverse=True)
         for c in cols[:10]:
-            item = QListWidgetItem(f"📚 {c.get('titulo', '')} ({len(c.get('articulos', []))})")
+            n_arts = len(c.get('articulos', [])) or c.get('num_articulos', 0)
+            item = QListWidgetItem(f"📚 {self._coleccion_titulo_para_idioma(c)} ({n_arts})")
             item.setData(Qt.ItemDataRole.UserRole, c["id"])
             self.lista_colecciones_destacadas.addItem(item)
 
@@ -1211,9 +1296,17 @@ class BlogNetWindow(QMainWindow):
         layout_izq.addWidget(self.combo_idioma_publicar)
 
         layout_izq.addWidget(QLabel(self._t("Serie (opcional):")))
-        self.entrada_serie_ui = QLineEdit()
-        self.entrada_serie_ui.setPlaceholderText(self._t("Ej: Mi viaje por Asia"))
+        self.entrada_serie_ui = QComboBox()
+        self.entrada_serie_ui.setEditable(True)
+        self.entrada_serie_ui.lineEdit().setPlaceholderText(self._t("Ej: Mi viaje por Asia"))
         layout_izq.addWidget(self.entrada_serie_ui)
+        
+        layout_izq.addWidget(QLabel(self._t("Número en la serie (0 = auto):")))
+        self.entrada_serie_num_ui = QSpinBox()
+        self.entrada_serie_num_ui.setMinimum(0)
+        self.entrada_serie_num_ui.setMaximum(9999)
+        self.entrada_serie_num_ui.setValue(0)
+        layout_izq.addWidget(self.entrada_serie_num_ui)
         # NUEVO: Selector de idioma de edición y botón de añadir
         layout_izq.addWidget(QLabel(self._t("Idioma de edición:")))
         self.combo_idioma_edicion = QComboBox()
@@ -1396,6 +1489,28 @@ class BlogNetWindow(QMainWindow):
         if not cursor.hasSelection():
             self.texto_redactar.setCurrentCharFormat(fmt)
 
+    def _poblar_series_existentes(self):
+        if not hasattr(self, 'entrada_serie_ui'): return
+        idioma_ed = getattr(self, 'idioma_edicion_actual', 'original')
+        nombres = set()
+        for art in self.datos_db.get("mis_articulos", {}).values():
+            if idioma_ed == "original":
+                sn = str(art.get("serie_nombre", "")).strip()
+                if sn:
+                    nombres.add(sn)
+            else:
+                ver = art.get("versiones", {}).get(idioma_ed, {})
+                sn = str(ver.get("serie_nombre", "")).strip()
+                if sn:
+                    nombres.add(sn)
+        actual = self.entrada_serie_ui.currentText()
+        self.entrada_serie_ui.blockSignals(True)
+        self.entrada_serie_ui.clear()
+        for n in sorted(nombres):
+            self.entrada_serie_ui.addItem(n)
+        self.entrada_serie_ui.setCurrentText(actual)
+        self.entrada_serie_ui.blockSignals(False)
+
     def _cambiar_idioma_edicion(self):
         if not getattr(self, 'idioma_edicion_actual', None): 
             self.idioma_edicion_actual = self.combo_idioma_edicion.currentData()
@@ -1404,17 +1519,20 @@ class BlogNetWindow(QMainWindow):
         nuevo_idioma = self.combo_idioma_edicion.currentData()
         if not nuevo_idioma or nuevo_idioma == self.idioma_edicion_actual: return
         
-        # 1. Guardar el texto actual del idioma que abandonamos
+        # Guardar el texto del idioma que abandonamos
         if self.idioma_edicion_actual != "original":
             self.versiones_traduccion[self.idioma_edicion_actual] = {
                 "titulo": self.entrada_titulo_ui.text().strip(),
                 "html": self.texto_redactar.toHtml(),
-                "texto": self.texto_redactar.toPlainText()
+                "texto": self.texto_redactar.toPlainText(),
+                "serie_nombre": self.entrada_serie_ui.currentText().strip(),
+                "serie_parte": int(self.entrada_serie_num_ui.value())
             }
         else:
-            # Estábamos en el original: guardamos sus cambios en los atributos
             self.html_original_edicion = self.texto_redactar.toHtml()
             self.titulo_original_edicion = self.entrada_titulo_ui.text().strip()
+            self.serie_original_edicion = self.entrada_serie_ui.currentText().strip()
+            self.serie_num_original = int(self.entrada_serie_num_ui.value())
             
         # 2. Cargar el texto del nuevo idioma
         self.idioma_edicion_actual = nuevo_idioma
@@ -1423,19 +1541,28 @@ class BlogNetWindow(QMainWindow):
             if self.html_original_edicion is not None:
                 self.entrada_titulo_ui.setText(self.titulo_original_edicion or "")
                 self.texto_redactar.setHtml(self.html_original_edicion)
+                self.entrada_serie_ui.setCurrentText(self.serie_original_edicion or "")
+                self.entrada_serie_num_ui.setValue(getattr(self, 'serie_num_original', 0))
             elif self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
                 art = self.datos_db["mis_articulos"][self.editando_id]
                 self.entrada_titulo_ui.setText(art.get("titulo", ""))
                 contenido = art.get("contenido", {})
                 self.texto_redactar.setHtml(contenido.get("html", ""))
+                self.entrada_serie_ui.setCurrentText(art.get("serie_nombre", ""))
+                self.entrada_serie_num_ui.setValue(int(art.get("serie_parte", 0)))
             else:
                 self.entrada_titulo_ui.clear()
                 self.texto_redactar.clear()
+                self.entrada_serie_ui.setCurrentText("")
+                self.entrada_serie_num_ui.setValue(0)
         else:
             trad = self.versiones_traduccion.get(nuevo_idioma, {})
             self.entrada_titulo_ui.setText(trad.get("titulo", ""))
             self.texto_redactar.setHtml(trad.get("html", ""))
-            
+            self.entrada_serie_ui.setCurrentText(trad.get("serie_nombre", ""))
+            self.entrada_serie_num_ui.setValue(int(trad.get("serie_parte", 0)))
+        
+        self._poblar_series_existentes()
         self._forzar_tamano_redactar()
 
     def _actualizar_iconos_toolbar(self):
@@ -1760,7 +1887,9 @@ class BlogNetWindow(QMainWindow):
             self.versiones_traduccion[self.idioma_edicion_actual] = {
                 "titulo": titulo,
                 "html": self.texto_redactar.toHtml(),
-                "texto": texto_plano
+                "texto": texto_plano,
+                "serie_nombre": self.entrada_serie_ui.currentText().strip(),
+                "serie_parte": int(self.entrada_serie_num_ui.value())
             }
             # Usar el original que guardamos en los atributos (no el de la BD)
             if self.html_original_edicion is not None:
@@ -1816,22 +1945,23 @@ class BlogNetWindow(QMainWindow):
             }
 
         # RECUPERAR DATOS DE LA SERIE
-        serie_nombre = self.entrada_serie_ui.text().strip()
+        idioma_ed_actual = getattr(self, 'idioma_edicion_actual', 'original')
+        serie_field_val = self.entrada_serie_ui.currentText().strip()
+        if idioma_ed_actual == "original":
+            serie_nombre = serie_field_val
+            self.serie_original_edicion = serie_nombre
+        else:
+            serie_nombre = self.serie_original_edicion or ""
+            if serie_field_val and not serie_nombre:
+                serie_nombre = serie_field_val
+                self.serie_original_edicion = serie_nombre
+        
         datos_serie = {}
         if serie_nombre:
-            articulos_serie = [
-                a for a in self.datos_db["mis_articulos"].values()
-                if str(a.get("serie_nombre", "")).strip().lower() == serie_nombre.lower()
-                and a.get("autor") == self.network.local_id
-            ]
-            if self.editando_id and self.editando_id in self.datos_db["mis_articulos"]:
-                parte = self.datos_db["mis_articulos"][self.editando_id].get("serie_parte", 1)
-            else:
-                partes_existentes = [a.get("serie_parte", 0) for a in articulos_serie if isinstance(a.get("serie_parte"), int)]
-                parte = max(partes_existentes, default=0) + 1
+            parte_manual = int(self.entrada_serie_num_ui.value())
             datos_serie = {
                 "serie_nombre": serie_nombre,
-                "serie_parte": parte
+                "serie_parte": parte_manual
             }
 
         anuncio = {
@@ -1883,7 +2013,6 @@ class BlogNetWindow(QMainWindow):
                     self.network.enviar_tag_notification(autor_id, notif)
 
         # --- Detectar menciones con @ en el texto ---
-        import re
         menciones = re.findall(r'@(\w+)', texto_plano)
         for mencion in set(menciones):
             mencion_limpia = mencion.strip().lower()
@@ -1923,13 +2052,16 @@ class BlogNetWindow(QMainWindow):
         self.btn_publicar.setText(self._t("Publicar artículo"))
         self.entrada_titulo_ui.clear()
         self.entrada_etiquetas_ui.clear()
-        self.entrada_serie_ui.clear()
+        self.entrada_serie_ui.setCurrentText("")
+        self.entrada_serie_num_ui.setValue(0)
         
         # Reiniciar el combo de edición con el idioma original por defecto
         self.versiones_traduccion = {}
         self.idioma_edicion_actual = "original"
         self.html_original_edicion = None
         self.titulo_original_edicion = None
+        self.serie_original_edicion = None
+        self.serie_num_original = 0
         idioma_orig = self.combo_idioma_publicar.currentText()
         self.combo_idioma_edicion.blockSignals(True)
         self.combo_idioma_edicion.clear()
@@ -1942,13 +2074,22 @@ class BlogNetWindow(QMainWindow):
     def _preparar_respuesta(self):
         if not self.articulo_actual:
             return
+        self.editando_id = None
+        self.versiones_traduccion = {}
+        self.idioma_edicion_actual = "original"
+        self.html_original_edicion = None
+        self.titulo_original_edicion = None
+        self.serie_original_edicion = None
         self.respondiendo_a = self.articulo_actual
         self.tabs.setCurrentWidget(self.tab_redactar)
         self.entrada_titulo_ui.clear()
         self.entrada_titulo_ui.setPlaceholderText(f"{self._t('Respondiendo a:')} {self.articulo_actual.get('titulo', '')}")
         self.entrada_etiquetas_ui.setText(self.articulo_actual.get("autor_nombre", ""))
+        self.entrada_serie_ui.setCurrentText("")
+        self.entrada_serie_num_ui.setValue(0)
         self.texto_redactar.clear()
         self.btn_publicar.setText(self._t("Publicar respuesta"))
+        self._poblar_series_existentes()
         self._forzar_tamano_redactar()
 
     def _construir_tab_mi_espacio(self):
@@ -1997,19 +2138,33 @@ class BlogNetWindow(QMainWindow):
 
         layout_izq.addWidget(QLabel(self._t("Mis artículos publicados")))
         self.tabla_mis_articulos = QTableWidget()
-        self.tabla_mis_articulos.setColumnCount(4)
-        self.tabla_mis_articulos.setHorizontalHeaderLabels([self._t("Título"), self._t("Categoría"), self._t("ID"), self._t("Acciones")])
+        self.tabla_mis_articulos.setColumnCount(3)
+        self.tabla_mis_articulos.setHorizontalHeaderLabels([self._t("Título"), self._t("Serie"), self._t("Acciones")])
         self.tabla_mis_articulos.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.tabla_mis_articulos.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.tabla_mis_articulos.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.tabla_mis_articulos.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.tabla_mis_articulos.verticalHeader().setVisible(False)
         self.tabla_mis_articulos.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabla_mis_articulos.cellDoubleClicked.connect(self._abrir_mi_articulo_desde_tabla)
         layout_izq.addWidget(self.tabla_mis_articulos)
+
+        layout_izq.addWidget(QLabel(self._t("Autores seguidos:")))
+        self.lista_autores_seguidos_mi_espacio = QListWidget()
+        self.lista_autores_seguidos_mi_espacio.itemDoubleClicked.connect(self._abrir_autor_desde_lista)
+        layout_izq.addWidget(self.lista_autores_seguidos_mi_espacio, stretch=1)
 
         # --- COLUMNA DERECHA (Colecciones) ---
         panel_der = QWidget()
         layout_der = QVBoxLayout(panel_der)
         
-        layout_der.addWidget(QLabel(self._t("Mis Colecciones")))
+        layout_der.addWidget(QLabel(f"<b>{self._t('Colecciones y series')}</b>"))
+
+        layout_der.addWidget(QLabel(self._t("Colecciones")))
+        lbl_desc_col_self = QLabel(self._t("Las colecciones las construyes a partir de los artículos de otros autores que has guardado, puedes ordenarlas como quieras, arrastrándolas con el mouse"))
+        lbl_desc_col_self.setWordWrap(True)
+        lbl_desc_col_self.setStyleSheet("color: gray; font-size: 13px; margin-top: 2px; margin-bottom: 10px;")
+        layout_der.addWidget(lbl_desc_col_self)
+
         self.tabla_mis_colecciones = QTableWidget()
         self.tabla_mis_colecciones.setColumnCount(2)
         self.tabla_mis_colecciones.setHorizontalHeaderLabels([self._t("Título de la Colección"), self._t("Artículos")])
@@ -2034,6 +2189,15 @@ class BlogNetWindow(QMainWindow):
         btns_col_layout.addWidget(self.btn_editar_col)
         btns_col_layout.addWidget(self.btn_epub_col)
         layout_der.addLayout(btns_col_layout)
+
+        layout_der.addWidget(QLabel(self._t("Series")))
+        self.lista_series_mi_espacio = QListWidget()
+        self.lista_series_mi_espacio.itemDoubleClicked.connect(self._abrir_serie_desde_lista)
+        layout_der.addWidget(self.lista_series_mi_espacio, stretch=1)
+
+        self.btn_epub_ser_self = QPushButton(self._t("Descargar EPUB"))
+        self.btn_epub_ser_self.clicked.connect(self._descargar_epub_serie_mi_espacio_ui)
+        layout_der.addWidget(self.btn_epub_ser_self)
 
         layout_principal.addWidget(panel_izq, stretch=3)
         layout_principal.addWidget(panel_der, stretch=2)
@@ -2141,8 +2305,12 @@ class BlogNetWindow(QMainWindow):
             self.lbl_colecciones_desc.setText(self._t("Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas."))
 
         # 5. Actualizar encabezados de tablas
-        self.tabla_mis_articulos.setHorizontalHeaderLabels([self._t("Título"), self._t("Categoría"), self._t("ID"), self._t("Acciones")])
+        self.tabla_mis_articulos.setHorizontalHeaderLabels([self._t("Título"), self._t("Serie"), self._t("Acciones")])
         self.tabla_mis_colecciones.setHorizontalHeaderLabels([self._t("Título de la Colección"), self._t("Artículos")])
+        if hasattr(self, 'tabla_articulos_autor_ui'):
+            self.tabla_articulos_autor_ui.setHorizontalHeaderLabels([self._t("Título"), self._t("Serie")])
+        if hasattr(self, 'tabla_colecciones_autor_ui'):
+            self.tabla_colecciones_autor_ui.setHorizontalHeaderLabels([self._t("Título de la Colección"), self._t("Artículos")])
 
         # 6. Refrescar listas y tarjetas
         self._poblar_listas_laterales()
@@ -2150,10 +2318,14 @@ class BlogNetWindow(QMainWindow):
         self._refrescar_notificaciones()
         self.actualizar_paginacion()
         self._cargar_datos_en_ui()
+        if getattr(self, 'autor_perfil_actual', None):
+            self._abrir_perfil_autor(self.autor_perfil_actual)
 
     def _abrir_mi_articulo_desde_tabla(self, row, column):
-        articulo_id = self.tabla_mis_articulos.item(row, 2).text()
-        if articulo_id in self.datos_db["mis_articulos"]:
+        item = self.tabla_mis_articulos.item(row, 0)
+        if not item: return
+        articulo_id = item.data(Qt.ItemDataRole.UserRole)
+        if articulo_id and articulo_id in self.datos_db["mis_articulos"]:
             art = self.datos_db["mis_articulos"][articulo_id]
             self.tabs.setCurrentWidget(self.tab_leyendo)
             self.mostrar_articulo_completo(art)
@@ -2193,7 +2365,11 @@ class BlogNetWindow(QMainWindow):
             self.texto_redactar.setPlainText(contenido.get("texto", ""))
             self.html_original_edicion = self.texto_redactar.toHtml()
         self.titulo_original_edicion = art.get("titulo", "")
-        self._forzar_tamano_redactar()            
+        self.serie_original_edicion = art.get("serie_nombre", "")
+        self._poblar_series_existentes()
+        self.entrada_serie_ui.setCurrentText(art.get("serie_nombre", ""))
+        self.entrada_serie_num_ui.setValue(int(art.get("serie_parte", 0)))
+        self._forzar_tamano_redactar()          
 
         self.tabs.setCurrentWidget(self.tab_redactar)
         self.btn_publicar.setText(self._t("Guardar cambios"))
@@ -2273,11 +2449,13 @@ class BlogNetWindow(QMainWindow):
 
     def _construir_tab_autores(self):
         splitter = QSplitter(Qt.Orientation.Horizontal)
-        
-        # --- PANEL IZQUIERDO (Perfil) ---
+        splitter.setHandleWidth(4)
+        splitter.setChildrenCollapsible(False)
+
+        # --- PANEL IZQUIERDO (Perfil, Artículos, Seguidos) ---
         panel_izq = QWidget()
         layout_izq = QVBoxLayout(panel_izq)
-        
+
         self.lbl_nombre_autor_ui = QLabel(self._t("Selecciona un autor"))
         self.lbl_nombre_autor_ui.setStyleSheet("font-size: 24px; font-weight: bold;")
         self.lbl_nombre_autor_ui.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -2293,45 +2471,82 @@ class BlogNetWindow(QMainWindow):
         self.texto_desc_autor_ui.setMaximumHeight(80)
         layout_izq.addWidget(self.texto_desc_autor_ui)
 
-        layout_izq.addWidget(QLabel(self._t("Artículos publicados:")))
-        self.lista_articulos_autor_ui = QListWidget()
-        self.lista_articulos_autor_ui.itemDoubleClicked.connect(self._abrir_articulo_desde_lista)
-        layout_izq.addWidget(self.lista_articulos_autor_ui)
-
-        layout_izq.addWidget(QLabel(self._t("Colecciones públicas:")))
-        self.lista_colecciones_autor_ui = QListWidget()
-        self.lista_colecciones_autor_ui.itemDoubleClicked.connect(self._abrir_coleccion_desde_lista)
-        layout_izq.addWidget(self.lista_colecciones_autor_ui)
-
         btns_autor_layout = QHBoxLayout()
         self.btn_seguir_autor_ui = QPushButton(self._t("Seguir"))
         self.btn_respaldar_autor_ui = QPushButton(self._t("Seguir y Respaldar"))
         self.btn_dejar_seguir_ui = QPushButton(self._t("Dejar de seguir"))
         self.btn_dejar_respaldar_ui = QPushButton(self._t("Dejar de respaldar"))
-        
+
         self.btn_seguir_autor_ui.clicked.connect(self._seguir_autor_actual)
         self.btn_respaldar_autor_ui.clicked.connect(self._seguir_y_respaldar_actual)
         self.btn_dejar_seguir_ui.clicked.connect(self._dejar_de_seguir)
         self.btn_dejar_respaldar_ui.clicked.connect(self._dejar_de_respaldar)
-        
+
         btns_autor_layout.addWidget(self.btn_seguir_autor_ui)
         btns_autor_layout.addWidget(self.btn_respaldar_autor_ui)
         btns_autor_layout.addWidget(self.btn_dejar_seguir_ui)
         btns_autor_layout.addWidget(self.btn_dejar_respaldar_ui)
+        btns_autor_layout.addStretch()
         layout_izq.addLayout(btns_autor_layout)
 
-        # --- PANEL DERECHO (Autores Seguidos) ---
-        panel_der = QWidget()
-        layout_der = QVBoxLayout(panel_der)
-        
-        layout_der.addWidget(QLabel(self._t("Autores seguidos:")))
+        layout_izq.addWidget(QLabel(self._t("Artículos publicados:")))
+        self.tabla_articulos_autor_ui = QTableWidget()
+        self.tabla_articulos_autor_ui.setColumnCount(2)
+        self.tabla_articulos_autor_ui.setHorizontalHeaderLabels([self._t("Título"), self._t("Serie")])
+        self.tabla_articulos_autor_ui.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.tabla_articulos_autor_ui.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.tabla_articulos_autor_ui.verticalHeader().setVisible(False)
+        self.tabla_articulos_autor_ui.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tabla_articulos_autor_ui.cellDoubleClicked.connect(self._abrir_articulo_desde_tabla_autor)
+        layout_izq.addWidget(self.tabla_articulos_autor_ui, stretch=1)
+
+        layout_izq.addWidget(QLabel(self._t("Autores seguidos:")))
         self.lista_autores_seguidos_ui = QListWidget()
         self.lista_autores_seguidos_ui.itemDoubleClicked.connect(self._abrir_autor_desde_lista)
-        layout_der.addWidget(self.lista_autores_seguidos_ui)
+        layout_izq.addWidget(self.lista_autores_seguidos_ui, stretch=1)
+
+        # --- PANEL DERECHO (Colecciones y series) ---
+        panel_der = QWidget()
+        layout_der = QVBoxLayout(panel_der)
+
+        layout_der.addWidget(QLabel(f"<b>{self._t('Colecciones y series')}</b>"))
+
+        layout_der.addWidget(QLabel(self._t("Colecciones")))
+        lbl_desc_col_vis = QLabel(self._t("Las colecciones son agrupaciones de artículos de varios autores, como un Reader's Digest personal que se comparte"))
+        lbl_desc_col_vis.setWordWrap(True)
+        lbl_desc_col_vis.setStyleSheet("color: gray; font-size: 13px; margin-top: 2px; margin-bottom: 10px;")
+        layout_der.addWidget(lbl_desc_col_vis)
+
+        self.tabla_colecciones_autor_ui = QTableWidget()
+        self.tabla_colecciones_autor_ui.setColumnCount(2)
+        self.tabla_colecciones_autor_ui.setHorizontalHeaderLabels([self._t("Título de la Colección"), self._t("Artículos")])
+        self.tabla_colecciones_autor_ui.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.tabla_colecciones_autor_ui.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.tabla_colecciones_autor_ui.verticalHeader().setVisible(False)
+        self.tabla_colecciones_autor_ui.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tabla_colecciones_autor_ui.cellDoubleClicked.connect(self._abrir_coleccion_desde_tabla_autor)
+        layout_der.addWidget(self.tabla_colecciones_autor_ui, stretch=1)
+
+        self.btn_epub_col_autor = QPushButton(self._t("Descargar EPUB"))
+        self.btn_epub_col_autor.clicked.connect(self._descargar_epub_coleccion_autor_ui)
+        layout_der.addWidget(self.btn_epub_col_autor)
+
+        layout_der.addWidget(QLabel(self._t("Series")))
+        lbl_desc_ser_vis = QLabel(self._t("Las series son artículos que el autor ha marcado como parte de una continuidad"))
+        lbl_desc_ser_vis.setWordWrap(True)
+        lbl_desc_ser_vis.setStyleSheet("color: gray; font-size: 13px; margin-top: 2px; margin-bottom: 10px;")
+        layout_der.addWidget(lbl_desc_ser_vis)
+        self.lista_series_autor_ui = QListWidget()
+        self.lista_series_autor_ui.itemDoubleClicked.connect(self._abrir_serie_desde_lista)
+        layout_der.addWidget(self.lista_series_autor_ui, stretch=1)
+
+        self.btn_epub_ser_autor = QPushButton(self._t("Descargar EPUB"))
+        self.btn_epub_ser_autor.clicked.connect(self._descargar_epub_serie_autor_ui)
+        layout_der.addWidget(self.btn_epub_ser_autor)
 
         splitter.addWidget(panel_izq)
         splitter.addWidget(panel_der)
-        splitter.setSizes([600, 400])
+        splitter.setSizes([700, 500])
 
         layout_principal = QVBoxLayout(self.tab_autores)
         layout_principal.setContentsMargins(20, 20, 20, 20)
@@ -2343,9 +2558,50 @@ class BlogNetWindow(QMainWindow):
             self.tabs.setCurrentWidget(self.tab_autores)
             self._abrir_perfil_autor(autor_id)
 
+    def _abrir_articulo_desde_tabla_autor(self, row, column):
+        item = self.tabla_articulos_autor_ui.item(row, 0)
+        if not item: return
+        art = item.data(Qt.ItemDataRole.UserRole)
+        if art:
+            self.abrir_articulo(art)
+
+    def _abrir_coleccion_desde_tabla_autor(self, row, column):
+        item = self.tabla_colecciones_autor_ui.item(row, 0)
+        if not item: return
+        col_id = item.data(Qt.ItemDataRole.UserRole)
+        if col_id:
+            self._abrir_coleccion(col_id)
+
+    def _descargar_epub_coleccion_autor_ui(self):
+        sel = self.tabla_colecciones_autor_ui.currentRow()
+        if sel < 0:
+            QMessageBox.warning(self, self._t("Sin selección"), self._t("Selecciona una colección de la tabla."))
+            return
+        item = self.tabla_colecciones_autor_ui.item(sel, 0)
+        if not item: return
+        col_id = item.data(Qt.ItemDataRole.UserRole)
+        self._descargar_epub_coleccion_por_id(col_id)
+
+    def _abrir_serie_desde_lista(self, item):
+        sn = item.data(Qt.ItemDataRole.UserRole)
+        if not sn: return
+        candidates = []
+        all_arts = list(self.datos_db.get("mis_articulos", {}).values()) + list(self.datos_db.get("articulos_guardados", {}).values()) + self.datos_db["articulos_descubiertos"]
+        for art in all_arts:
+            if str(art.get("serie_nombre", "")).strip().lower() == sn.strip().lower():
+                candidates.append(art)
+        if candidates:
+            def _ts(a):
+                try: return int(str(a.get("id","0")).split("-")[-1])
+                except: return 0
+            candidates.sort(key=_ts)
+            self.abrir_articulo(candidates[0])
+
     def _poblar_lista_autores_seguidos(self):
         if not hasattr(self, 'lista_autores_seguidos_ui'): return
         self.lista_autores_seguidos_ui.clear()
+        if hasattr(self, 'lista_autores_seguidos_mi_espacio'):
+            self.lista_autores_seguidos_mi_espacio.clear()
         
         seguidos = self.datos_db["config"].get("autores_seguidos", [])
         respaldados = self.datos_db["config"].get("autores_respaldados", [])
@@ -2374,6 +2630,10 @@ class BlogNetWindow(QMainWindow):
             item = QListWidgetItem(f"{prefix} {nombre}")
             item.setData(Qt.ItemDataRole.UserRole, autor_id)
             self.lista_autores_seguidos_ui.addItem(item)
+            if hasattr(self, 'lista_autores_seguidos_mi_espacio'):
+                item2 = QListWidgetItem(f"{prefix} {nombre}")
+                item2.setData(Qt.ItemDataRole.UserRole, autor_id)
+                self.lista_autores_seguidos_mi_espacio.addItem(item2)
 
     def _dejar_de_respaldar(self):
         autor_id = getattr(self, 'autor_perfil_actual', None)
@@ -2392,11 +2652,18 @@ class BlogNetWindow(QMainWindow):
             self.tabs.setCurrentWidget(self.tab_autores)
             self._abrir_perfil_autor(autor_id)
 
-    def _abrir_perfil_autor(self, autor_id):
+    def _abrir_perfil_autor(self, autor_id, highlight_series=None, highlight_collection=None):
+        self.tabs.setCurrentWidget(self.tab_autores)
         self.autor_perfil_actual = autor_id
         nombre = self._t("Desconocido")
         desc = ""
         horario = ""
+        es_mio = bool(self.network and autor_id == self.network.local_id)
+        if hasattr(self, 'btn_seguir_autor_ui'):
+            self.btn_seguir_autor_ui.setVisible(not es_mio)
+            self.btn_respaldar_autor_ui.setVisible(not es_mio)
+            self.btn_dejar_seguir_ui.setVisible(not es_mio)
+            self.btn_dejar_respaldar_ui.setVisible(not es_mio)
         
         if self.network and autor_id == self.network.local_id:
             nombre = self.datos_db["config"].get("nombre_usuario", self._t("Yo"))
@@ -2423,14 +2690,77 @@ class BlogNetWindow(QMainWindow):
         self.lbl_nombre_autor_ui.setText(nombre)
         self.texto_desc_autor_ui.setPlainText(desc if desc else self._t("Este autor no ha escrito una descripción."))
 
-        self.lista_articulos_autor_ui.clear()
+        self.tabla_articulos_autor_ui.setRowCount(0)
+        row_idx = 0
         for art in self.datos_db["articulos_descubiertos"]:
             if art.get("autor") == autor_id:
-                item = QListWidgetItem(f"📄 {art.get('titulo', self._t('Sin título'))}")
-                item.setData(Qt.ItemDataRole.UserRole, art)
-                self.lista_articulos_autor_ui.addItem(item)
-                
-        self.lista_colecciones_autor_ui.clear()
+                self.tabla_articulos_autor_ui.insertRow(row_idx)
+                item_t = QTableWidgetItem(art.get("titulo", self._t("Sin título")))
+                item_t.setData(Qt.ItemDataRole.UserRole, art)
+                self.tabla_articulos_autor_ui.setItem(row_idx, 0, item_t)
+                self.tabla_articulos_autor_ui.setItem(row_idx, 1, QTableWidgetItem(self._serie_traducida(art)))
+                row_idx += 1
+        
+        self.tabla_colecciones_autor_ui.setRowCount(0)
+        row_idx = 0
+        for cid, c in self.datos_db.get("mis_colecciones", {}).items():
+            if c.get("autor") == autor_id:
+                self.tabla_colecciones_autor_ui.insertRow(row_idx)
+                item_t = QTableWidgetItem(self._coleccion_titulo_para_idioma(c))
+                item_t.setData(Qt.ItemDataRole.UserRole, cid)
+                self.tabla_colecciones_autor_ui.setItem(row_idx, 0, item_t)
+                n_arts = len(c.get("articulos", [])) or c.get("num_articulos", 0)
+                self.tabla_colecciones_autor_ui.setItem(row_idx, 1, QTableWidgetItem(str(n_arts)))
+                row_idx += 1
+        for cid, c in self.datos_db.get("colecciones_descubiertas", {}).items():
+            if c.get("autor") == autor_id:
+                self.tabla_colecciones_autor_ui.insertRow(row_idx)
+                item_t = QTableWidgetItem(self._coleccion_titulo_para_idioma(c))
+                item_t.setData(Qt.ItemDataRole.UserRole, cid)
+                self.tabla_colecciones_autor_ui.setItem(row_idx, 0, item_t)
+                n_arts = len(c.get("articulos", [])) or c.get("num_articulos", 0)
+                self.tabla_colecciones_autor_ui.setItem(row_idx, 1, QTableWidgetItem(str(n_arts)))
+                row_idx += 1
+
+        self.lista_series_autor_ui.clear()
+        series_por_orig = {}
+        for art in self.datos_db["articulos_descubiertos"]:
+            if art.get("autor") == autor_id and art.get("serie_nombre"):
+                sn_orig = str(art.get("serie_nombre", "")).strip()
+                if sn_orig:
+                    key = sn_orig.lower()
+                    if key not in series_por_orig:
+                        series_por_orig[key] = {"orig": sn_orig, "arts": []}
+                    series_por_orig[key]["arts"].append(art)
+        for key, data in series_por_orig.items():
+            sn_orig = data["orig"]
+            arts = data["arts"]
+            sn_display = self._serie_nombre_para_idioma(sn_orig, arts)
+            item_s = QListWidgetItem(f"{sn_display} ({len(arts)})")
+            item_s.setData(Qt.ItemDataRole.UserRole, sn_orig)
+            self.lista_series_autor_ui.addItem(item_s)
+
+        if highlight_series:
+            target = str(highlight_series).strip().lower()
+            for i in range(self.lista_series_autor_ui.count()):
+                it = self.lista_series_autor_ui.item(i)
+                if str(it.data(Qt.ItemDataRole.UserRole) or "").strip().lower() == target:
+                    self.lista_series_autor_ui.setCurrentItem(it)
+                    self.lista_series_autor_ui.scrollToItem(it)
+                    break
+            for r in range(self.tabla_articulos_autor_ui.rowCount()):
+                it = self.tabla_articulos_autor_ui.item(r, 0)
+                art_r = it.data(Qt.ItemDataRole.UserRole) if it else None
+                if art_r and str(art_r.get("serie_nombre", "")).strip().lower() == target:
+                    self.tabla_articulos_autor_ui.selectRow(r)
+                    break
+        if highlight_collection:
+            for r in range(self.tabla_colecciones_autor_ui.rowCount()):
+                it = self.tabla_colecciones_autor_ui.item(r, 0)
+                if it and it.data(Qt.ItemDataRole.UserRole) == highlight_collection:
+                    self.tabla_colecciones_autor_ui.selectRow(r)
+                    self.tabla_colecciones_autor_ui.scrollToItem(it)
+                    break
 
     def _construir_tab_avisos(self):
         layout = QVBoxLayout(self.tab_avisos)
@@ -2538,15 +2868,21 @@ class BlogNetWindow(QMainWindow):
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(20, 20, 20, 20)
         
-        titulo = QLabel(f"📚 {col.get('titulo', self._t('Sin título'))}")
+        titulo = QLabel(f"📚 {self._coleccion_titulo_para_idioma(col)}")
         font = QFont("Helvetica", 16, QFont.Weight.Bold)
         titulo.setFont(font)
         titulo.setWordWrap(True)
+        titulo.setCursor(Qt.CursorShape.PointingHandCursor)
+        def _open_author_profile(event, c=col):
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._abrir_perfil_autor(c.get("autor"), highlight_collection=c.get("id"))
+            event.accept()
+        titulo.mousePressEvent = _open_author_profile
         layout.addWidget(titulo)
         
         autor = col.get('autor_nombre', self._t('Desconocido'))
-        num_arts = len(col.get('articulos', []))
-        desc = col.get('descripcion', '')
+        num_arts = len(col.get('articulos', [])) or col.get('num_articulos', 0)
+        desc = self._coleccion_desc_para_idioma(col)
         
         lbl_meta = QLabel(f"👤 {autor}   |   📄 {num_arts} {self._t('artículos')}")
         lbl_meta.setObjectName("lblAutorFecha")
@@ -2675,9 +3011,10 @@ class BlogNetWindow(QMainWindow):
         self.tabla_mis_articulos.setRowCount(0)
         for i, (aid, art) in enumerate(self.datos_db.get("mis_articulos", {}).items()):
             self.tabla_mis_articulos.insertRow(i)
-            self.tabla_mis_articulos.setItem(i, 0, QTableWidgetItem(art.get("titulo", "")))
-            self.tabla_mis_articulos.setItem(i, 1, QTableWidgetItem(self._t(art.get("tematica", ""))))
-            self.tabla_mis_articulos.setItem(i, 2, QTableWidgetItem(aid))
+            item_t = QTableWidgetItem(art.get("titulo", ""))
+            item_t.setData(Qt.ItemDataRole.UserRole, aid)
+            self.tabla_mis_articulos.setItem(i, 0, item_t)
+            self.tabla_mis_articulos.setItem(i, 1, QTableWidgetItem(self._serie_traducida(art)))
             
             action_widget = QWidget()
             action_layout = QHBoxLayout(action_widget)
@@ -2697,19 +3034,52 @@ class BlogNetWindow(QMainWindow):
             action_layout.addWidget(btn_edit)
             action_layout.addWidget(btn_delete)
             action_layout.addStretch()
-            self.tabla_mis_articulos.setCellWidget(i, 3, action_widget)
+            self.tabla_mis_articulos.setCellWidget(i, 2, action_widget)
 
         self.tabla_mis_colecciones.setRowCount(0)
         for i, (cid, col) in enumerate(self.datos_db.get("mis_colecciones", {}).items()):
             self.tabla_mis_colecciones.insertRow(i)
             
-            # Columna 0: Título (y le guardamos el ID por detrás)
-            item_titulo = QTableWidgetItem(col.get("titulo", ""))
+            # Columna 0: Título traducido
+            item_titulo = QTableWidgetItem(self._coleccion_titulo_para_idioma(col))
             item_titulo.setData(Qt.ItemDataRole.UserRole, cid)
             self.tabla_mis_colecciones.setItem(i, 0, item_titulo)
             
             # Columna 1: Cantidad de artículos
-            self.tabla_mis_colecciones.setItem(i, 1, QTableWidgetItem(str(len(col.get("articulos", [])))))
+            n_arts = len(col.get("articulos", [])) or col.get("num_articulos", 0)
+            self.tabla_mis_colecciones.setItem(i, 1, QTableWidgetItem(str(n_arts)))
+
+        if hasattr(self, 'lista_series_mi_espacio'):
+            self.lista_series_mi_espacio.clear()
+            series_propias = {}
+            for aid, art in self.datos_db.get("mis_articulos", {}).items():
+                if art.get("serie_nombre"):
+                    sn_orig = str(art.get("serie_nombre", "")).strip()
+                    if sn_orig:
+                        key = sn_orig.lower()
+                        if key not in series_propias:
+                            series_propias[key] = {"orig": sn_orig, "arts": []}
+                        series_propias[key]["arts"].append(art)
+            for key, data in series_propias.items():
+                sn_orig = data["orig"]
+                arts = data["arts"]
+                sn_display = self._serie_nombre_para_idioma(sn_orig, arts)
+                item_s = QListWidgetItem(f"{sn_display} ({len(arts)})")
+                item_s.setData(Qt.ItemDataRole.UserRole, sn_orig)
+                self.lista_series_mi_espacio.addItem(item_s)
+
+        self.lista_series_mi_espacio.clear() if hasattr(self, 'lista_series_mi_espacio') else None
+        if hasattr(self, 'lista_series_mi_espacio'):
+            series_propias = {}
+            for aid, art in self.datos_db.get("mis_articulos", {}).items():
+                if art.get("serie_nombre"):
+                    sn = str(art.get("serie_nombre", "")).strip()
+                    if sn:
+                        series_propias.setdefault(sn, []).append(art)
+            for sn, arts in series_propias.items():
+                item_s = QListWidgetItem(f"{sn} ({len(arts)})")
+                item_s.setData(Qt.ItemDataRole.UserRole, sn)
+                self.lista_series_mi_espacio.addItem(item_s)
 
         self.actualizar_paginacion()
         self._poblar_listas_laterales()
@@ -3214,20 +3584,67 @@ class BlogNetWindow(QMainWindow):
             data = art["data"]
             col_id = data.get("id")
             if col_id and col_id not in self.datos_db["mis_colecciones"]:
-                # Guardar como colección descubierta (sin la lista completa de artículos)
+                existing = self.datos_db["colecciones_descubiertas"].get(col_id, {})
                 self.datos_db["colecciones_descubiertas"][col_id] = {
                     "id": col_id,
-                    "titulo": data.get("titulo", ""),
-                    "descripcion": data.get("descripcion", ""),
-                    "autor": data.get("autor", ""),
-                    "autor_nombre": data.get("autor_nombre", self._t("Anónimo")),
-                    "articulos": []  # Se llenará cuando se abra la colección
+                    "titulo": data.get("titulo", existing.get("titulo", "")),
+                    "descripcion": data.get("descripcion", existing.get("descripcion", "")),
+                    "autor": data.get("autor", existing.get("autor", "")),
+                    "autor_nombre": data.get("autor_nombre", existing.get("autor_nombre", self._t("Anónimo"))),
+                    "num_articulos": data.get("num_articulos", existing.get("num_articulos", 0)),
+                    "idioma": data.get("idioma", existing.get("idioma", "Español")),
+                    "versiones": data.get("versiones", existing.get("versiones", {})),
+                    "articulos": existing.get("articulos", [])
                 }
                 if self.db:
                     self.db.cursor.execute("INSERT OR REPLACE INTO colecciones (id, datos, es_propia) VALUES (?, ?, 0)", 
                                            (col_id, json.dumps(self.datos_db["colecciones_descubiertas"][col_id], ensure_ascii=False)))
                     self.db.conn.commit()
                 self._actualizar_paginacion_colecciones()
+            return
+
+        if art.get("is_coleccion_completa"):
+            data = art["data"]
+            col_id = data.get("id")
+            if col_id and col_id in self.datos_db["colecciones_descubiertas"]:
+                existing = self.datos_db["colecciones_descubiertas"][col_id]
+                existing["articulos"] = data.get("articulos", [])
+                existing["titulo"] = data.get("titulo", existing.get("titulo", ""))
+                existing["descripcion"] = data.get("descripcion", existing.get("descripcion", ""))
+                existing["autor"] = data.get("autor", existing.get("autor", ""))
+                existing["autor_nombre"] = data.get("autor_nombre", existing.get("autor_nombre", self._t("Anónimo")))
+                existing["num_articulos"] = data.get("num_articulos", len(existing["articulos"]))
+                existing["idioma"] = data.get("idioma", existing.get("idioma", "Español"))
+                existing["versiones"] = data.get("versiones", existing.get("versiones", {}))
+                if self.db:
+                    self.db.cursor.execute("INSERT OR REPLACE INTO colecciones (id, datos, es_propia) VALUES (?, ?, 0)",
+                                           (col_id, json.dumps(existing, ensure_ascii=False)))
+                    self.db.conn.commit()
+                self._actualizar_paginacion_colecciones()
+                if self.coleccion_actual and self.coleccion_actual.get("id") == col_id:
+                    self.coleccion_actual = existing
+                    self.indice_coleccion = 0
+                    self._prefetch_coleccion_articulos(existing)
+                    self._nav_ir_a_articulo()
+                if getattr(self, '_pending_epub_col_id', None) == col_id:
+                    self._pending_epub_col_id = None
+                    self._descargar_epub_coleccion_por_id(col_id)
+            return
+
+        if art.get("is_coleccion_completa"):
+            data = art["data"]
+            col_id = data.get("id")
+            if col_id and col_id in self.datos_db["colecciones_descubiertas"]:
+                self.datos_db["colecciones_descubiertas"][col_id]["articulos"] = data.get("articulos", [])
+                if self.db:
+                    self.db.cursor.execute("INSERT OR REPLACE INTO colecciones (id, datos, es_propia) VALUES (?, ?, 0)",
+                                           (col_id, json.dumps(self.datos_db["colecciones_descubiertas"][col_id], ensure_ascii=False)))
+                    self.db.conn.commit()
+                self._actualizar_paginacion_colecciones()
+                if self.coleccion_actual and self.coleccion_actual.get("id") == col_id:
+                    self.coleccion_actual = self.datos_db["colecciones_descubiertas"][col_id]
+                    self.indice_coleccion = 0
+                    self._nav_ir_a_articulo()
             return
 
         # 2.6 Notificaciones de colecciones
@@ -3526,13 +3943,40 @@ class BlogNetWindow(QMainWindow):
 
         self.lbl_paginacion.setText(self._t("Página {pag} de {total_pags}, mostrando {mostrando} de {total} artículos").format(pag=self.pagina_actual, total_pags=total_pags, mostrando=min(total, self.articulos_por_pagina), total=total))
 
-        # Contar series para mostrar "Parte X de Y" en las tarjetas
-        series_totales = {}
+        # Agrupar por serie y calcular parte/total para cada artículo
+        _series_groups = {}
         for a in self.datos_db["articulos_descubiertos"]:
             sn = str(a.get("serie_nombre", "")).strip().lower()
             if sn:
                 key = (sn, a.get("autor"))
-                series_totales[key] = series_totales.get(key, 0) + 1
+                if key not in _series_groups:
+                    _series_groups[key] = []
+                _series_groups[key].append(a)
+        _series_parte_map = {}
+        for _key, _arts in _series_groups.items():
+            def _ts_calc(x):
+                try:
+                    return int(str(x.get("id", "0")).split("-")[-1])
+                except:
+                    return 0
+            _all_manual = all(
+                isinstance(x.get("serie_parte"), int) and x.get("serie_parte", 0) > 0
+                for x in _arts
+            )
+            _unique_manual = False
+            if _all_manual:
+                _vp = [x.get("serie_parte", 0) for x in _arts]
+                _unique_manual = len(set(_vp)) == len(_vp)
+            if _unique_manual:
+                _sorted = sorted(_arts, key=lambda x: x.get("serie_parte", 0))
+                _total = len(_sorted)
+                for _i, _a in enumerate(_sorted):
+                    _series_parte_map[_a["id"]] = (_a.get("serie_parte", _i + 1), _total)
+            else:
+                _sorted = sorted(_arts, key=_ts_calc)
+                _total = len(_sorted)
+                for _i, _a in enumerate(_sorted):
+                    _series_parte_map[_a["id"]] = (_i + 1, _total)
 
         for art in art_filtrados[inicio:fin]:
             full_art = next((a for a in self.datos_db["articulos_guardados"].values() if a["id"] == art["id"]), None)
@@ -3543,12 +3987,15 @@ class BlogNetWindow(QMainWindow):
             respuestas_count = sum(1 for a in self.datos_db["articulos_descubiertos"] if a.get("respuesta_a") == art["id"])
             
             serie_total = 0
+            serie_parte_display = 0
             if art.get("serie_nombre"):
-                sn_key = (str(art.get("serie_nombre", "")).strip().lower(), art.get("autor"))
-                serie_total = series_totales.get(sn_key, 1)
+                _spp = _series_parte_map.get(art["id"], (0, 0))
+                serie_parte_display = _spp[0]
+                serie_total = _spp[1]
             
-            card = ArticleCard(art, full_art, self.idioma_actual, respuestas_count, serie_total=serie_total)
+            card = ArticleCard(art, full_art, self.idioma_actual, respuestas_count, serie_total=serie_total, serie_parte_display=serie_parte_display)
             card.clicked.connect(self.abrir_articulo)
+            card.serie_clicked.connect(self._abrir_serie_en_perfil)
             self.layout_tarjetas.addWidget(card)
             
         # NUEVO: Actualizar los tops fuera del bucle para mejor rendimiento
@@ -3756,10 +4203,12 @@ class BlogNetWindow(QMainWindow):
                 return
                 
             col_id = f"col-{self.network.local_id[:6]}-{int(time.time())}"
+            idioma_ui_nombre = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
             col = {
                 "id": col_id, "titulo": titulo, "descripcion": texto_desc.toPlainText().strip(),
                 "articulos": seleccionados, "autor": self.network.local_id, 
-                "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")), "descargas": 0
+                "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")), "descargas": 0,
+                "idioma": idioma_ui_nombre, "versiones": {}
             }
             self.datos_db["mis_colecciones"][col_id] = col
             
@@ -3767,13 +4216,7 @@ class BlogNetWindow(QMainWindow):
                 self.db.cursor.execute("INSERT OR REPLACE INTO colecciones (id, datos, es_propia) VALUES (?, ?, 1)", (col_id, json.dumps(col, ensure_ascii=False)))
                 self.db.conn.commit()
             
-            anuncio_ligero = {
-                "id": col_id, "titulo": titulo, "descripcion": col["descripcion"],
-                "autor": self.network.local_id, 
-                "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")),
-                "num_articulos": len(seleccionados)
-            }
-            self.network.publicar_coleccion(anuncio_ligero)
+            self.network.publicar_coleccion(col)
 
             self._actualizar_paginacion_colecciones()
             
@@ -3808,19 +4251,30 @@ class BlogNetWindow(QMainWindow):
         col = self.datos_db["mis_colecciones"].get(col_id)
         if not col: return
 
+        col.setdefault("idioma", "Español")
+        col.setdefault("versiones", {})
+        idioma_ui_nombre = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
+        idioma_orig = col.get("idioma", "Español")
+        if idioma_ui_nombre == idioma_orig:
+            titulo_actual = col.get("titulo", "")
+            desc_actual = col.get("descripcion", "")
+        else:
+            v = col.get("versiones", {}).get(self.idioma_actual, {})
+            titulo_actual = v.get("titulo", col.get("titulo", ""))
+            desc_actual = v.get("descripcion", col.get("descripcion", ""))
         dialog = QDialog(self)
         dialog.setWindowTitle(self._t("Editar Colección"))
         dialog.setFixedSize(500, 550)
         layout = QVBoxLayout(dialog)
 
         layout.addWidget(QLabel(self._t("Título:")))
-        entrada_titulo = QLineEdit(col.get("titulo", ""))
+        entrada_titulo = QLineEdit(titulo_actual)
         layout.addWidget(entrada_titulo)
 
         layout.addWidget(QLabel(self._t("Descripción:")))
         texto_desc = QTextEdit()
         texto_desc.setMaximumHeight(60)
-        texto_desc.setText(col.get("descripcion", ""))
+        texto_desc.setText(desc_actual)
         layout.addWidget(texto_desc)
 
         layout.addWidget(QLabel(self._t("Selecciona los artículos (Ctrl para varios):")))
@@ -3868,8 +4322,15 @@ class BlogNetWindow(QMainWindow):
                 QMessageBox.warning(dialog, self._t("Error"), self._t("Selecciona al menos un artículo."))
                 return
 
-            col["titulo"] = titulo
-            col["descripcion"] = texto_desc.toPlainText().strip()
+            if idioma_ui_nombre == idioma_orig:
+                col["titulo"] = titulo
+                col["descripcion"] = texto_desc.toPlainText().strip()
+            else:
+                col.setdefault("versiones", {})
+                col["versiones"][self.idioma_actual] = {
+                    "titulo": titulo,
+                    "descripcion": texto_desc.toPlainText().strip()
+                }
             col["articulos"] = seleccionados
 
             if self.db:
@@ -3926,13 +4387,35 @@ class BlogNetWindow(QMainWindow):
 
     def _abrir_coleccion(self, col_id):
         col = self.datos_db["mis_colecciones"].get(col_id) or self.datos_db["colecciones_descubiertas"].get(col_id)
-        if not col or not col.get("articulos"):
+        if not col:
+            QMessageBox.warning(self, self._t("Error"), self._t("Colección vacía o no encontrada."))
+            return
+        
+        if not col.get("articulos"):
+            autor_id = col.get("autor")
+            if self.network and autor_id and autor_id != self.network.local_id:
+                self.coleccion_actual = col
+                self.tabs.setCurrentWidget(self.tab_leyendo)
+                self.lbl_titulo_lectura.setText(self._t("Cargando..."))
+                self.texto_lectura.setPlainText(self._t("Solicitando la colección a la red..."))
+                self.network.pedir_coleccion(col_id, autor_id)
+                return
             QMessageBox.warning(self, self._t("Error"), self._t("Colección vacía o no encontrada."))
             return
         
         self.coleccion_actual = col
         self.indice_coleccion = 0
+        self._prefetch_coleccion_articulos(col)
         self._nav_ir_a_articulo()
+
+    def _prefetch_coleccion_articulos(self, col):
+        if not col or not self.network: return
+        for aid in col.get("articulos", []):
+            found = (aid in self.datos_db.get("mis_articulos", {}) or
+                     aid in self.datos_db.get("articulos_guardados", {}) or
+                     any(a["id"] == aid for a in self.datos_db["articulos_descubiertos"]))
+            if not found:
+                self.network.pedir_articulo(aid, col.get("autor"))
 
     def _nav_ir_a_articulo(self):
         if not self.coleccion_actual: return
@@ -3942,13 +4425,15 @@ class BlogNetWindow(QMainWindow):
         if self.indice_coleccion >= len(arts): self.indice_coleccion = len(arts) - 1
         
         aid = arts[self.indice_coleccion]
-        # Buscar el artículo en los guardados o en descubiertos
-        art = self.datos_db["articulos_guardados"].get(aid) or next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == aid), None)
+        art = self.datos_db.get("mis_articulos", {}).get(aid) or self.datos_db["articulos_guardados"].get(aid) or next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == aid), None)
         if art:
             self.tabs.setCurrentWidget(self.tab_leyendo)
             self.mostrar_articulo_completo(art)
         else:
-            QMessageBox.warning(self, self._t("Falta artículo"), self._t("Este artículo no está descargado."))
+            self.tabs.setCurrentWidget(self.tab_leyendo)
+            self.lbl_titulo_lectura.setText(self._t("Cargando..."))
+            self.texto_lectura.setPlainText(self._t("Solicitando el artículo a la red..."))
+            self.abrir_articulo({"id": aid})
 
     def _descargar_epub_coleccion_ui(self):
         sel = self.tabla_mis_colecciones.currentRow()
@@ -3958,26 +4443,39 @@ class BlogNetWindow(QMainWindow):
         item = self.tabla_mis_colecciones.item(sel, 0)
         if not item: return
         col_id = item.data(Qt.ItemDataRole.UserRole)
-        col = self.datos_db["mis_colecciones"].get(col_id)
-        if not col: return
+        self._descargar_epub_coleccion_por_id(col_id)
 
-        ruta, _ = QFileDialog.getSaveFileName(self, self._t("Guardar libro"), f"{col.get('titulo', self._t('Colección'))}.epub", self._t("EPUB (*.epub)"))
+    def _descargar_epub_coleccion_por_id(self, col_id):
+        col = self.datos_db["mis_colecciones"].get(col_id) or self.datos_db["colecciones_descubiertas"].get(col_id)
+        if not col: return
+        if not col.get("articulos") and col.get("num_articulos", 0) > 0:
+            autor_id = col.get("autor")
+            if self.network and autor_id and autor_id != self.network.local_id:
+                self._pending_epub_col_id = col_id
+                self.network.pedir_coleccion(col_id, autor_id)
+                QMessageBox.information(self, self._t("Cargando..."), self._t("Solicitando la colección a la red..."))
+                return
+
+        ruta, _ = QFileDialog.getSaveFileName(self, self._t("Guardar libro"), f"{self._coleccion_titulo_para_idioma(col)}.epub", self._t("EPUB (*.epub)"))
         if not ruta: return
 
         try:
             from ebooklib import epub
             libro = epub.EpubBook()
             libro.set_identifier(col_id)
-            libro.set_title(col.get('titulo', self._t('Colección')))
+            libro.set_title(self._coleccion_titulo_para_idioma(col))
             libro.set_language(self.idioma_actual)
             libro.add_author(col.get('autor_nombre', self._t("Anónimo")))
 
             capitulos = []
+            faltantes = 0
             for i, aid in enumerate(col.get("articulos", [])):
-                art = self.datos_db["articulos_guardados"].get(aid)
+                art = self.datos_db["articulos_guardados"].get(aid) or self.datos_db.get("mis_articulos", {}).get(aid)
                 if not art:
-                    art = self.datos_db["mis_articulos"].get(aid)
-                if not art: continue
+                    art = next((a for a in self.datos_db["articulos_descubiertos"] if a["id"] == aid), None)
+                if not art:
+                    faltantes += 1
+                    continue
                 
                 html_art = ""
                 contenido = art.get("contenido", {})
@@ -3996,6 +4494,103 @@ class BlogNetWindow(QMainWindow):
             libro.add_item(epub.EpubNav())
             libro.spine = ['nav'] + capitulos
             epub.write_epub(ruta, libro, {})
+            if faltantes > 0:
+                QMessageBox.warning(self, self._t("Falta artículo"), self._t("Algunos artículos no están descargados y se omitieron del EPUB."))
+            QMessageBox.information(self, self._t("Éxito"), self._t("EPUB generado con éxito."))
+        except Exception as e:
+            QMessageBox.critical(self, self._t("Error"), self._t("No se pudo exportar:\n{e}").format(e=e))
+
+    def _descargar_epub_serie_autor_ui(self):
+        item = self.lista_series_autor_ui.currentItem()
+        if not item:
+            QMessageBox.warning(self, self._t("Sin selección"), self._t("Selecciona una serie de la lista."))
+            return
+        sn_orig = item.data(Qt.ItemDataRole.UserRole)
+        if not sn_orig: return
+        self._descargar_epub_serie_por_nombre(sn_orig, getattr(self, 'autor_perfil_actual', None))
+
+    def _descargar_epub_serie_mi_espacio_ui(self):
+        item = self.lista_series_mi_espacio.currentItem()
+        if not item:
+            QMessageBox.warning(self, self._t("Sin selección"), self._t("Selecciona una serie de la lista."))
+            return
+        sn_orig = item.data(Qt.ItemDataRole.UserRole)
+        if not sn_orig: return
+        autor_local = self.network.local_id if self.network else None
+        self._descargar_epub_serie_por_nombre(sn_orig, autor_local)
+
+    def _descargar_epub_serie_por_nombre(self, sn_orig, autor_id=None):
+        if not sn_orig: return
+        sources = list(self.datos_db.get("mis_articulos", {}).values()) + list(self.datos_db.get("articulos_guardados", {}).values()) + self.datos_db["articulos_descubiertos"]
+        found = {}
+        for art in sources:
+            if str(art.get("serie_nombre", "")).strip().lower() != sn_orig.strip().lower():
+                continue
+            if autor_id and art.get("autor") != autor_id:
+                continue
+            if art.get("id"):
+                found[art["id"]] = art
+        arts = list(found.values())
+        if not arts:
+            QMessageBox.warning(self, self._t("Sin artículos"), self._t("Ninguno de los artículos de esta serie está descargado."))
+            return
+
+        def _ts(a):
+            try: return int(str(a.get("id", "0")).split("-")[-1])
+            except: return 0
+
+        all_manual = all(isinstance(a.get("serie_parte"), int) and a.get("serie_parte", 0) > 0 for a in arts)
+        unique_manual = False
+        if all_manual:
+            vp = [a.get("serie_parte", 0) for a in arts]
+            unique_manual = len(set(vp)) == len(vp)
+        if unique_manual:
+            arts.sort(key=lambda a: a.get("serie_parte", 0))
+        else:
+            arts.sort(key=_ts)
+
+        sn_display = self._serie_nombre_para_idioma(sn_orig, arts)
+        ruta, _ = QFileDialog.getSaveFileName(self, self._t("Guardar libro"), f"{sn_display or self._t('Serie')}.epub", self._t("EPUB (*.epub)"))
+        if not ruta: return
+
+        try:
+            from ebooklib import epub
+            libro = epub.EpubBook()
+            libro.set_identifier(f"serie-{sn_orig}")
+            libro.set_title(sn_display or self._t("Serie"))
+            libro.set_language(self.idioma_actual)
+            autor_nombre = arts[0].get("autor_nombre", self._t("Anónimo"))
+            libro.add_author(autor_nombre)
+
+            capitulos = []
+            faltantes = 0
+            for i, art in enumerate(arts):
+                contenido = art.get("contenido", {})
+                html_art = ""
+                if isinstance(contenido, dict) and "html" in contenido:
+                    html_art = contenido["html"]
+                elif isinstance(contenido, dict):
+                    html_art = f"<p>{contenido.get('texto', '')}</p>"
+                if not html_art:
+                    faltantes += 1
+                    continue
+
+                c = epub.EpubHtml(title=art.get("titulo", self._t("Sin título")), file_name=f'cap_{i}.xhtml', lang=self.idioma_actual)
+                c.content = f"<h1>{art.get('titulo', '')}</h1><p><i>{self._t('Por:')} {art.get('autor_nombre', '')}</i></p>{html_art}"
+                libro.add_item(c)
+                capitulos.append(c)
+
+            if not capitulos:
+                QMessageBox.warning(self, self._t("Sin artículos"), self._t("Ninguno de los artículos de esta serie está descargado."))
+                return
+
+            libro.toc = tuple(capitulos)
+            libro.add_item(epub.EpubNcx())
+            libro.add_item(epub.EpubNav())
+            libro.spine = ['nav'] + capitulos
+            epub.write_epub(ruta, libro, {})
+            if faltantes > 0:
+                QMessageBox.warning(self, self._t("Falta artículo"), self._t("Algunos artículos no están descargados y se omitieron del EPUB."))
             QMessageBox.information(self, self._t("Éxito"), self._t("EPUB generado con éxito."))
         except Exception as e:
             QMessageBox.critical(self, self._t("Error"), self._t("No se pudo exportar:\n{e}").format(e=e))
@@ -4006,7 +4601,6 @@ class BlogNetWindow(QMainWindow):
         
         try:
             import zipfile
-            import os
             with zipfile.ZipFile(ruta, 'w', zipfile.ZIP_DEFLATED) as zipf:
                 if os.path.exists("./blog_state/app_data.db"):
                     zipf.write("./blog_state/app_data.db", "app_data.db")
@@ -4030,7 +4624,6 @@ class BlogNetWindow(QMainWindow):
         if reply == QMessageBox.StandardButton.Yes:
             try:
                 import zipfile
-                import os
                 import sys
                 os.makedirs("./blog_state", exist_ok=True)
                 with zipfile.ZipFile(ruta, 'r') as zipf:
@@ -4190,7 +4783,33 @@ class BlogNetWindow(QMainWindow):
         prev_serie_link = ""
         next_serie_link = ""
         if art.get("serie_nombre"):
+            # Determinar idioma de visualización para mostrar la serie traducida si aplica
+            _vers_local = art.get("versiones", {})
+            _idioma_orig_local = art.get("idioma", "Español")
+            _idioma_ui_nombre_local = MAPEO_IDIOMAS.get(self.idioma_actual, "Español")
+            _lang_display = self.idioma_lectura_actual
+            if _vers_local:
+                if (not _lang_display or 
+                    (_lang_display != "original" and _lang_display not in _vers_local)):
+                    if _idioma_ui_nombre_local == _idioma_orig_local:
+                        _lang_display = "original"
+                    elif self.idioma_actual in _vers_local:
+                        _lang_display = self.idioma_actual
+                    elif "en" in _vers_local:
+                        _lang_display = "en"
+                    else:
+                        _lang_display = "original"
+            else:
+                _lang_display = "original"
+            
             serie_nombre = str(art["serie_nombre"]).strip()
+            serie_nombre_display = serie_nombre
+            if _lang_display and _lang_display != "original":
+                _ver_sn_check = _vers_local.get(_lang_display, {})
+                _v_sn_check = str(_ver_sn_check.get("serie_nombre", "")).strip()
+                if _v_sn_check:
+                    serie_nombre_display = _v_sn_check
+            
             todos_los_arts = list(self.datos_db["mis_articulos"].values()) + list(self.datos_db["articulos_guardados"].values()) + self.datos_db["articulos_descubiertos"]
             serie_arts_dict = {}
             for a in todos_los_arts:
@@ -4206,22 +4825,47 @@ class BlogNetWindow(QMainWindow):
                 except:
                     return 0
             
-            partes_raw = [a.get("serie_parte", 0) for a in serie_arts]
-            if len(serie_arts) > 1 and len(set(partes_raw)) == len(partes_raw) and all(isinstance(p, int) and p > 0 for p in partes_raw):
-                serie_arts.sort(key=lambda a: (a.get("serie_parte", 0), _ts_serie(a)))
+            all_manual = all(
+                isinstance(a.get("serie_parte"), int) and a.get("serie_parte", 0) > 0
+                for a in serie_arts
+            )
+            unique_manual = False
+            if all_manual:
+                _vpartes = [a.get("serie_parte", 0) for a in serie_arts]
+                unique_manual = len(set(_vpartes)) == len(_vpartes)
+            
+            if unique_manual:
+                serie_arts.sort(key=lambda a: a.get("serie_parte", 0))
+                total = len(serie_arts)
+                try:
+                    idx = next(i for i, a in enumerate(serie_arts) if a.get("id") == art.get("id"))
+                except StopIteration:
+                    idx = 0
+                parte = serie_arts[idx].get("serie_parte", idx + 1)
             else:
                 serie_arts.sort(key=_ts_serie)
-            
-            total = len(serie_arts)
-            try:
-                idx = next(i for i, a in enumerate(serie_arts) if a.get("id") == art.get("id"))
-            except StopIteration:
-                idx = 0
-            parte = idx + 1
+                total = len(serie_arts)
+                try:
+                    idx = next(i for i, a in enumerate(serie_arts) if a.get("id") == art.get("id"))
+                except StopIteration:
+                    idx = 0
+                parte = idx + 1
             prev_id = serie_arts[idx - 1]["id"] if idx > 0 else None
             next_id = serie_arts[idx + 1]["id"] if idx < total - 1 else None
 
-            serie_html = f'<div style="background-color: #eef; border-left: 4px solid #005a9e; padding: 10px; margin-bottom: 20px;"><p style="margin:0; font-size: 14px; font-weight: bold; color: #005a9e;">» {self._t("Parte")} {parte} {self._t("de_serie")} {total}: {serie_nombre}</p></div>'
+        if href and href.startswith("author:"):
+            autor_id = href.replace("author:", "")
+            self.tabs.setCurrentWidget(self.tab_autores)
+            self._abrir_perfil_autor(autor_id)
+            return
+
+        if href and href.startswith("series_author:"):
+            payload = href.replace("series_author:", "")
+            if "::" in payload:
+                autor_id, serie_q = payload.split("::", 1)
+                serie_nombre = unquote(serie_q)
+                self._abrir_serie_en_perfil(autor_id, serie_nombre)
+            return
             if prev_id:
                 prev_serie_link = f'<p><a href="serie:{prev_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {self._t("Volver a la parte anterior")}</a></p>'
             if next_id:

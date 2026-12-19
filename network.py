@@ -82,10 +82,11 @@ class NetworkManager(QObject):
         self.node.on_json("tag_notification", self._al_recibir_tag_notification)
         self.node.on_json("collection_notification", self._al_recibir_notificacion_coleccion)
         self.node.on_json("tag_revoked", self._al_recibir_tag_revoked)
-        self.node.on_json("tag_revoked", self._al_recibir_tag_revoked)
         self.node.on_json("lapida_directa", self._al_recibir_lapida_directa)
         self.node.subscribe("blog:actividad", self._al_recibir_actividad)
-        self.node.subscribe("blog:actividad", self._al_recibir_actividad)
+        self.node.on_json("get_coleccion", self._al_recibir_peticion_coleccion)
+        self.node.on_json("coleccion_completa", self._al_recibir_coleccion_completa)
+
             
     def _al_conectar_peer(self, peer_id):
         print(f"🟢 ¡NUEVO PAR CONECTADO (PyQt)!: {peer_id[:12]}...")
@@ -233,18 +234,34 @@ class NetworkManager(QObject):
             anuncio = json.loads(data.decode())
             if not anuncio.get("es_anuncio_coleccion"):
                 return
-            # Verificar firma
+            # Verificar firma (formato nuevo con idioma/versiones, con fallback al antiguo)
             if "llave" in anuncio and "firma" in anuncio:
+                vk = nacl.signing.VerifyKey(anuncio["llave"], encoder=nacl.encoding.HexEncoder)
+                verificada = False
                 try:
                     datos_firma = {
                         "id": anuncio["id"], "titulo": anuncio["titulo"],
                         "descripcion": anuncio.get("descripcion", ""),
                         "autor": anuncio["autor"],
-                        "num_articulos": anuncio.get("num_articulos", 0)
+                        "num_articulos": anuncio.get("num_articulos", 0),
+                        "idioma": anuncio.get("idioma", "Español"),
+                        "versiones": anuncio.get("versiones", {})
                     }
-                    vk = nacl.signing.VerifyKey(anuncio["llave"], encoder=nacl.encoding.HexEncoder)
                     vk.verify(json.dumps(datos_firma, sort_keys=True).encode('utf-8'), bytes.fromhex(anuncio["firma"]))
+                    verificada = True
                 except Exception:
+                    try:
+                        datos_firma_old = {
+                            "id": anuncio["id"], "titulo": anuncio["titulo"],
+                            "descripcion": anuncio.get("descripcion", ""),
+                            "autor": anuncio["autor"],
+                            "num_articulos": anuncio.get("num_articulos", 0)
+                        }
+                        vk.verify(json.dumps(datos_firma_old, sort_keys=True).encode('utf-8'), bytes.fromhex(anuncio["firma"]))
+                        verificada = True
+                    except Exception:
+                        pass
+                if not verificada:
                     print(f"⚠️ Firma inválida en anuncio de colección de {peer_id[:8]}. Ignorada.")
                     return
             # Emitir a la UI para que se guarde como colección descubierta
@@ -504,14 +521,18 @@ class NetworkManager(QObject):
                     "descripcion": coleccion.get("descripcion", ""),
                     "autor": coleccion["autor"],
                     "autor_nombre": coleccion.get("autor_nombre", "Anónimo"),
-                    "num_articulos": len(coleccion.get("articulos", [])),
+                    "num_articulos": coleccion.get("num_articulos", len(coleccion.get("articulos", []))),
+                    "idioma": coleccion.get("idioma", "Español"),
+                    "versiones": coleccion.get("versiones", {}),
                     "es_anuncio_coleccion": True
                 }
                 datos_firma = {
                     "id": anuncio_ligero["id"], "titulo": anuncio_ligero["titulo"],
                     "descripcion": anuncio_ligero["descripcion"],
                     "autor": anuncio_ligero["autor"],
-                    "num_articulos": anuncio_ligero["num_articulos"]
+                    "num_articulos": anuncio_ligero["num_articulos"],
+                    "idioma": anuncio_ligero["idioma"],
+                    "versiones": anuncio_ligero["versiones"]
                 }
                 anuncio_ligero["llave"] = self.llave_publica
                 anuncio_ligero["firma"] = self._firmar_mensaje(datos_firma)
@@ -747,3 +768,69 @@ class NetworkManager(QObject):
             except Exception as e:
                 print(f"Error al sincronizar red: {e}")
         threading.Thread(target=_sync, daemon=True).start()
+
+    def pedir_coleccion(self, col_id, autor_id):
+        def _pedir():
+            if autor_id:
+                try:
+                    self.node.send_json(autor_id, "get_coleccion", {"id": col_id})
+                except Exception:
+                    pass
+            try:
+                self.node.broadcast_json("get_coleccion", {"id": col_id})
+            except Exception:
+                pass
+        threading.Thread(target=_pedir, daemon=True).start()
+
+    def _al_recibir_peticion_coleccion(self, peer_id, value):
+        col_id = value.get("id") if isinstance(value, dict) else None
+        if not col_id: return
+        if self.datos_db:
+            col = self.datos_db.get("mis_colecciones", {}).get(col_id)
+            if col:
+                try:
+                    self.node.send_json(peer_id, "coleccion_completa", col)
+                except Exception:
+                    pass
+
+    def _al_recibir_coleccion_completa(self, peer_id, value):
+        if not isinstance(value, dict) or not value.get("id"):
+            return
+        if not value.get("articulos"):
+            return
+        self.nuevo_articulo_recibido.emit({"is_coleccion_completa": True, "data": value})
+
+    def pedir_coleccion(self, col_id, autor_id):
+        def _pedir():
+            if autor_id:
+                try:
+                    self.node.send_json(autor_id, "get_coleccion", {"id": col_id})
+                except Exception:
+                    pass
+            try:
+                self.node.broadcast_json("get_coleccion", {"id": col_id})
+            except Exception:
+                pass
+        threading.Thread(target=_pedir, daemon=True).start()
+
+    def _al_recibir_peticion_coleccion(self, peer_id, value):
+        col_id = value.get("id") if isinstance(value, dict) else None
+        if not col_id: return
+        if self.datos_db:
+            col = self.datos_db.get("mis_colecciones", {}).get(col_id)
+            if not col:
+                col2 = self.datos_db.get("colecciones_descubiertas", {}).get(col_id)
+                if col2 and col2.get("articulos"):
+                    col = col2
+            if col:
+                try:
+                    self.node.send_json(peer_id, "coleccion_completa", col)
+                except Exception:
+                    pass
+
+    def _al_recibir_coleccion_completa(self, peer_id, value):
+        if not isinstance(value, dict) or not value.get("id"):
+            return
+        if not value.get("articulos"):
+            return
+        self.nuevo_articulo_recibido.emit({"is_coleccion_completa": True, "data": value})
