@@ -12,6 +12,7 @@ import os
 import base64
 import re
 import json
+import html as html_lib
 from urllib.parse import quote, unquote
 import qtawesome as qta
 
@@ -4088,6 +4089,14 @@ class BlogNetWindow(QMainWindow):
             self._abrir_perfil_autor(autor_id)
             return
 
+        if href and href.startswith("series_author:"):
+            payload = href.replace("series_author:", "")
+            if "::" in payload:
+                autor_id, serie_esc = payload.split("::", 1)
+                serie_nombre = html_lib.unescape(serie_esc)
+                self._abrir_serie_en_perfil(autor_id, serie_nombre)
+            return
+
         if href and href.startswith("reply_to:"):
             id_original = href.replace("reply_to:", "")
             # Buscar el artículo original localmente
@@ -4853,19 +4862,6 @@ class BlogNetWindow(QMainWindow):
             prev_id = serie_arts[idx - 1]["id"] if idx > 0 else None
             next_id = serie_arts[idx + 1]["id"] if idx < total - 1 else None
 
-        if href and href.startswith("author:"):
-            autor_id = href.replace("author:", "")
-            self.tabs.setCurrentWidget(self.tab_autores)
-            self._abrir_perfil_autor(autor_id)
-            return
-
-        if href and href.startswith("series_author:"):
-            payload = href.replace("series_author:", "")
-            if "::" in payload:
-                autor_id, serie_q = payload.split("::", 1)
-                serie_nombre = unquote(serie_q)
-                self._abrir_serie_en_perfil(autor_id, serie_nombre)
-            return
             if prev_id:
                 prev_serie_link = f'<p><a href="serie:{prev_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {self._t("Volver a la parte anterior")}</a></p>'
             if next_id:
