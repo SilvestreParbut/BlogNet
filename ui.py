@@ -9,6 +9,7 @@ from config import TEMATICAS, IDIOMAS, MAPEO_IDIOMAS
 from translations import TRADUCCIONES
 import time
 import os
+os.environ['QT_QPA_PLATFORM'] = 'xcb'
 import base64
 import re
 import json
