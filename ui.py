@@ -348,7 +348,14 @@ class BlogNetWindow(QMainWindow):
             self._poblar_series_existentes()
 
     def _t(self, texto):
-        return TRADUCCIONES.get(self.idioma_actual, {}).get(texto, texto)
+        d = TRADUCCIONES.get(self.idioma_actual, {})
+        if texto in d:
+            return d[texto]
+        if self.idioma_actual != "en":
+            d_en = TRADUCCIONES.get("en", {})
+            if texto in d_en:
+                return d_en[texto]
+        return texto
 
     def _serie_traducida(self, art):
         sn_orig = str(art.get("serie_nombre", "")).strip()
@@ -2158,7 +2165,9 @@ class BlogNetWindow(QMainWindow):
         panel_der = QWidget()
         layout_der = QVBoxLayout(panel_der)
         
-        layout_der.addWidget(QLabel(f"<b>{self._t('Colecciones y series')}</b>"))
+        _lbl_cs_mi = QLabel(self._t("Colecciones y series"))
+        _lbl_cs_mi.setStyleSheet("font-weight: bold;")
+        layout_der.addWidget(_lbl_cs_mi)
 
         layout_der.addWidget(QLabel(self._t("Colecciones")))
         lbl_desc_col_self = QLabel(self._t("Las colecciones las construyes a partir de los artículos de otros autores que has guardado, puedes ordenarlas como quieras, arrastrándolas con el mouse"))
@@ -2510,7 +2519,9 @@ class BlogNetWindow(QMainWindow):
         panel_der = QWidget()
         layout_der = QVBoxLayout(panel_der)
 
-        layout_der.addWidget(QLabel(f"<b>{self._t('Colecciones y series')}</b>"))
+        _lbl_cs_aut = QLabel(self._t("Colecciones y series"))
+        _lbl_cs_aut.setStyleSheet("font-weight: bold;")
+        layout_der.addWidget(_lbl_cs_aut)
 
         layout_der.addWidget(QLabel(self._t("Colecciones")))
         lbl_desc_col_vis = QLabel(self._t("Las colecciones son agrupaciones de artículos de varios autores, como un Reader's Digest personal que se comparte"))
@@ -4866,6 +4877,11 @@ class BlogNetWindow(QMainWindow):
                 prev_serie_link = f'<p><a href="serie:{prev_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">◀ {self._t("Volver a la parte anterior")}</a></p>'
             if next_id:
                 next_serie_link = f'<br><p style="text-align:right;"><a href="serie:{next_id}" style="color:#005a9e; font-weight:bold; text-decoration:none;">{self._t("Leer siguiente parte")} ▶</a></p>'
+
+            _serie_nombre_esc = html_lib.escape(serie_nombre, quote=True)
+            _serie_href = f"series_author:{art.get('autor', '')}::{_serie_nombre_esc}"
+            _serie_display_esc = html_lib.escape(serie_nombre_display, quote=False)
+            serie_html = f'<p style="font-size: 14px; font-weight: bold;">» {self._t("Parte")} {parte} {self._t("de_serie")} {total}: <a href="{_serie_href}">{_serie_display_esc}</a></p>'
 
         self.texto_lectura.clear()
         
