@@ -12,5 +12,4 @@ if hasattr(sys, '_MEIPASS'):
         current = os.environ.get('PATH', '')
         if str(qt_bin) not in current:
             os.environ['PATH'] = str(qt_bin) + os.pathsep + current
-    # OpenGL software: imprescindible en GPUs antiguas (Intel HD 3000, etc.)
     os.environ.setdefault('QT_OPENGL', 'software')
