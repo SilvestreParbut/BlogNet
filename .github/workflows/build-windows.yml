@@ -1,4 +1,4 @@
-name: Build Windows (Nuitka)
+name: Build Windows Executable Beta
 
 on:
   push:
@@ -20,14 +20,22 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install nuitka "PyQt6==6.4.2" "PyQt6-Qt6==6.4.3" pillow librats ebooklib pynacl qtawesome
+        pip install "pyinstaller==5.13.2" "PyQt6==6.4.2" "PyQt6-Qt6==6.4.3" pillow librats ebooklib pynacl qtawesome
 
-    - name: Configure MSVC
-      uses: ilammy/msvc-dev-cmd@v1
-
-    - name: Build with Nuitka (standalone)
+    - name: Build with PyInstaller
       run: |
-        python -m nuitka --standalone --windows-console-mode=disable --enable-plugin=pyqt6 --include-data-dir=fonts=fonts --include-data-files=blognet.png=blognet.png --output-dir=dist --output-filename=BlogNet.exe --company-name=BlogNet --product-name=BlogNet --file-version=1.0.0.0 --product-version=1.0.0.0 --assume-yes-for-downloads main.py
+        pyinstaller --clean --noconfirm --onedir --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
+
+    - name: Verify Qt platform plugin exists
+      shell: powershell
+      run: |
+        $plugin = "dist\BlogNet\_internal\PyQt6\Qt6\plugins\platforms\qwindows.dll"
+        if (Test-Path $plugin) {
+          Write-Host "✅ qwindows.dll encontrado en $plugin"
+        } else {
+          Write-Error "❌ qwindows.dll NO encontrado. El empaquetado falló."
+          exit 1
+        }
 
     - name: Install Inno Setup
       shell: powershell
@@ -46,7 +54,7 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: BlogNet-Windows-Beta
-        path: dist/BlogNet.dist
+        path: dist/BlogNet
 
     - name: Upload Installer
       uses: actions/upload-artifact@v4
