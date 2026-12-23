@@ -24,20 +24,35 @@ jobs:
 
     - name: Build with PyInstaller
       run: |
-        pyinstaller --clean --noconfirm --onedir --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all PyQt6.Qt6 --collect-all qtawesome --collect-all librats_py main.py
+        pyinstaller --clean --noconfirm --onedir --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all PyQt6.Qt6 --collect-all qtawesome --collect-all librats_py main.py
 
-    - name: Verify Qt platform plugin (PyInstaller 5.x path)
+    - name: Flatten Qt DLLs and plugins next to exe
       shell: powershell
       run: |
-        $plugin = "dist\BlogNet\PyQt6\Qt6\plugins\platforms\qwindows.dll"
-        if (Test-Path $plugin) {
-          Write-Host "OK qwindows.dll encontrado en $plugin"
-        } else {
-          Write-Error "FALTA qwindows.dll en $plugin"
-          Write-Host "Contenido de dist\BlogNet:"
-          Get-ChildItem "dist\BlogNet" -Recurse -Depth 2 | Select-Object FullName
-          exit 1
+        $root = "dist\BlogNet"
+        $candidates = @(
+          "$root\_internal\PyQt6\Qt6",
+          "$root\PyQt6\Qt6"
+        )
+        foreach ($qt in $candidates) {
+          if (Test-Path "$qt\bin") {
+            Write-Host "Copiando DLLs de $qt\bin a $root"
+            Copy-Item "$qt\bin\*.dll" "$root\" -Force
+          }
+          if (Test-Path "$qt\plugins") {
+            Write-Host "Aplanando plugins de $qt\plugins a $root"
+            Get-ChildItem "$qt\plugins" -Directory | ForEach-Object {
+              $dest = Join-Path $root $_.Name
+              New-Item -ItemType Directory -Force -Path $dest | Out-Null
+              Copy-Item "$($_.FullName)\*" $dest -Recurse -Force
+            }
+          }
         }
+        if (Test-Path "C:\Windows\System32\d3dcompiler_47.dll") {
+          Copy-Item "C:\Windows\System32\d3dcompiler_47.dll" "$root\" -Force
+        }
+        Write-Host "Plugins de plataforma copiados:"
+        Get-ChildItem "$root\platforms" | Select-Object Name
 
     - name: Install Inno Setup
       shell: powershell
