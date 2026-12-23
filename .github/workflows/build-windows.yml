@@ -22,23 +22,15 @@ jobs:
         python -m pip install --upgrade pip
         pip install pyinstaller "PyQt6==6.4.2" "PyQt6-Qt6==6.4.3" pillow librats ebooklib pynacl qtawesome
 
-    - name: Build with PyInstaller
-      run: |
-        pyinstaller --clean --noconfirm --onedir --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
-
-    - name: Copy Qt DLLs next to exe
+    - name: Clean previous build
       shell: powershell
       run: |
-        $qtBin = "dist\BlogNet\_internal\PyQt6\Qt6\bin"
-        if (Test-Path $qtBin) {
-          Copy-Item "$qtBin\*.dll" "dist\BlogNet\" -Force
-          Write-Host "Copiadas DLLs de Qt a dist\BlogNet"
-        } else {
-          Write-Warning "No se encontró $qtBin"
-        }
-        if (Test-Path "C:\Windows\System32\d3dcompiler_47.dll") {
-          Copy-Item "C:\Windows\System32\d3dcompiler_47.dll" "dist\BlogNet\" -Force
-        }
+        if (Test-Path dist) { Remove-Item -Recurse -Force dist }
+        if (Test-Path build) { Remove-Item -Recurse -Force build }
+
+    - name: Build with PyInstaller
+      run: |
+        pyinstaller --clean --noconfirm --onedir --contents-directory . --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --add-binary "C:\Windows\System32\d3dcompiler_47.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
 
     - name: Install Inno Setup
       shell: powershell
