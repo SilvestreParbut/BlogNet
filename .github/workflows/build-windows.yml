@@ -24,16 +24,18 @@ jobs:
 
     - name: Build with PyInstaller
       run: |
-        pyinstaller --clean --noconfirm --onedir --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
+        pyinstaller --clean --noconfirm --onedir --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all PyQt6.Qt6 --collect-all qtawesome --collect-all librats_py main.py
 
-    - name: Verify Qt platform plugin exists
+    - name: Verify Qt platform plugin (PyInstaller 5.x path)
       shell: powershell
       run: |
-        $plugin = "dist\BlogNet\_internal\PyQt6\Qt6\plugins\platforms\qwindows.dll"
+        $plugin = "dist\BlogNet\PyQt6\Qt6\plugins\platforms\qwindows.dll"
         if (Test-Path $plugin) {
-          Write-Host "✅ qwindows.dll encontrado en $plugin"
+          Write-Host "OK qwindows.dll encontrado en $plugin"
         } else {
-          Write-Error "❌ qwindows.dll NO encontrado. El empaquetado falló."
+          Write-Error "FALTA qwindows.dll en $plugin"
+          Write-Host "Contenido de dist\BlogNet:"
+          Get-ChildItem "dist\BlogNet" -Recurse -Depth 2 | Select-Object FullName
           exit 1
         }
 
