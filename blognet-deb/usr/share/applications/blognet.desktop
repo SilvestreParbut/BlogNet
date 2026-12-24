@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=BlogNet
+Comment=Decentralized blog network
+Exec=/usr/bin/blognet
+Icon=blognet
+Terminal=false
+Categories=Network;P2P;
