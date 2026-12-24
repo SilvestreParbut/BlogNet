@@ -20,39 +20,11 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install "pyinstaller==5.13.2" "PyQt6==6.4.2" "PyQt6-Qt6==6.4.3" pillow librats ebooklib pynacl qtawesome
+        pip install pyinstaller "PyQt6==6.4.2" "PyQt6-Qt6==6.4.3" pillow librats ebooklib pynacl qtawesome
 
     - name: Build with PyInstaller
       run: |
-        pyinstaller --clean --noconfirm --onedir --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all PyQt6.Qt6 --collect-all qtawesome --collect-all librats_py main.py
-
-    - name: Flatten Qt DLLs and plugins next to exe
-      shell: powershell
-      run: |
-        $root = "dist\BlogNet"
-        $candidates = @(
-          "$root\_internal\PyQt6\Qt6",
-          "$root\PyQt6\Qt6"
-        )
-        foreach ($qt in $candidates) {
-          if (Test-Path "$qt\bin") {
-            Write-Host "Copiando DLLs de $qt\bin a $root"
-            Copy-Item "$qt\bin\*.dll" "$root\" -Force
-          }
-          if (Test-Path "$qt\plugins") {
-            Write-Host "Aplanando plugins de $qt\plugins a $root"
-            Get-ChildItem "$qt\plugins" -Directory | ForEach-Object {
-              $dest = Join-Path $root $_.Name
-              New-Item -ItemType Directory -Force -Path $dest | Out-Null
-              Copy-Item "$($_.FullName)\*" $dest -Recurse -Force
-            }
-          }
-        }
-        if (Test-Path "C:\Windows\System32\d3dcompiler_47.dll") {
-          Copy-Item "C:\Windows\System32\d3dcompiler_47.dll" "$root\" -Force
-        }
-        Write-Host "Plugins de plataforma copiados:"
-        Get-ChildItem "$root\platforms" | Select-Object Name
+        pyinstaller --clean --noconfirm --onefile --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
 
     - name: Install Inno Setup
       shell: powershell
@@ -71,7 +43,7 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: BlogNet-Windows-Beta
-        path: dist/BlogNet
+        path: dist/BlogNet.exe
 
     - name: Upload Installer
       uses: actions/upload-artifact@v4
