@@ -24,10 +24,29 @@ jobs:
 
     - name: Build with PyInstaller
       run: |
-        pyinstaller --clean --onefile --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
+        pyinstaller --clean --noconfirm --onedir --windowed --name BlogNet --icon=blognet.ico --add-data "blognet.png;." --add-data "fonts;fonts" --add-binary "C:\Windows\System32\icu*.dll;." --runtime-hook hook-qt.py --hidden-import nacl --hidden-import _cffi_backend --hidden-import PyQt6.sip --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py main.py
 
-    - name: Upload Executable
+    - name: Install Inno Setup
+      shell: powershell
+      run: choco install innosetup -y --no-progress
+
+    - name: Build installer with Inno Setup
+      shell: powershell
+      run: |
+        $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+        if (-not (Test-Path $iscc)) {
+          $iscc = "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+        }
+        & $iscc installer.iss
+
+    - name: Upload Portable
       uses: actions/upload-artifact@v4
       with:
         name: BlogNet-Windows-Beta
-        path: dist/BlogNet.exe
+        path: dist/BlogNet
+
+    - name: Upload Installer
+      uses: actions/upload-artifact@v4
+      with:
+        name: BlogNet-Windows-Installer
+        path: dist/installer/BlogNet-Setup-*.exe
