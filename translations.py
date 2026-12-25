@@ -194,6 +194,9 @@ TRADUCCIONES = {
         "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.": "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.", "¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión.": "¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión.", "¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red.": "¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red.",
         "No puedes darle 'Me gusta' a tu propio artículo.": "No puedes darle 'Me gusta' a tu propio artículo.",
         "↩️ Responder": "↩️ Responder", "Quitarme la etiqueta": "Quitarme la etiqueta", "Traducciones": "Traducciones",
+        "Descartar": "Descartar",
+        "Autores que este usuario sigue:": "Autores que este usuario sigue:",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "¿Seguro que quieres descartar lo que estás escribiendo?",
         "Español": "Español", "English": "Inglés", "Deutsch": "Alemán", "Français": "Francés", "Italiano": "Italiano", "Português": "Portugués", "Română": "Rumano", "Svenska": "Sueco", "Norsk": "Noruego", "Dansk": "Danés", "Русский": "Ruso", "العربية": "Árabe"
     },
     "en": {
@@ -387,6 +390,9 @@ TRADUCCIONES = {
         "Selecciona una serie de la lista.": "Select a series from the list.",
         "Ninguno de los artículos de esta serie está descargado.": "None of the articles in this series are downloaded.",
         "↩️ Responder": "↩️ Reply", "Quitarme la etiqueta": "Remove my tag", "Traducciones": "Translations",
+        "Descartar": "Discard",
+        "Autores que este usuario sigue:": "Authors this user follows:",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "Are you sure you want to discard what you're writing?",
         "No puedes darle 'Me gusta' a tu propio artículo.": "You cannot 'Like' your own article.",
         "Español": "Spanish", "English": "English", "Deutsch": "German", "Français": "French", "Italiano": "Italian", "Português": "Portuguese", "Română": "Romanian", "Svenska": "Swedish", "Norsk": "Norwegian", "Dansk": "Danish", "Русский": "Russian", "العربية": "Arabic"
     },
@@ -672,6 +678,9 @@ TRADUCCIONES = {
         "No hay nodos disponibles ofreciendo este artículo en este momento.\nIntenta actualizar la red o espera a que el autor se conecte.": "Aucun nœud n'est actuellement disponible pour proposer cet article.\nEssayez de mettre à jour le réseau ou attendez que l'auteur se connecte.", "No se pudo cambiar el idioma:\n{e}\n\nSe ha guardado el detalle en blog_state/blognet_errors.log": "Impossible de changer la langue :\n{e}\n\nLes détails ont été enregistrés dans blog_state/blognet_errors.log", "No se pudo exportar:\n{e}": "Impossible d'exporter :\n{e}",
         "No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos).": "Impossible de trouver l'article sur le réseau (ni chez l'auteur ni dans les sauvegardes).", "Para evitar el spam, solo puedes publicar un artículo cada 5 minutos.\nDebes esperar {minutos} minuto(s) más.\n\n¿Deseas guardar este texto como borrador mientras tanto?": "Pour éviter le spam, vous ne pouvez publier qu'un article toutes les 5 minutes.\nVous devez attendre encore {minutos} minute(s).\n\nVoulez-vous enregistrer ce texte comme brouillon en attendant ?",
         "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.": "Voulez-vous retirer votre nom de cet article ?\nLe réseau respectera automatiquement votre décision.", "¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión.": "Voulez-vous retirer votre nom des tags de cet article ?\nLe réseau respectera votre décision.", "¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red.": "Êtes-vous sûr de vouloir supprimer cet article définitivement ?\nUn ordre sera envoyé au réseau.",
+        "Descartar": "Abandonner",
+        "Autores que este usuario sigue:": "Auteurs suivis par cet utilisateur :",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "Voulez-vous vraiment abandonner ce que vous écrivez ?",
         "Español": "Espagnol", "English": "Anglais", "Deutsch": "Allemand", "Français": "Français", "Italiano": "Italien", "Português": "Portugais", "Română": "Roumain", "Svenska": "Suédois", "Norsk": "Norvégien", "Dansk": "Danois", "Русский": "Russe", "العربية": "Arabe"
     },
     "de": {
@@ -858,6 +867,9 @@ TRADUCCIONES = {
         "Borrar Colección": "Sammlung löschen",
         "Editar Colección": "Sammlung bearbeiten",
         "Descargar EPUB": "EPUB herunterladen",
+        "Descartar": "Verwerfen",
+        "Autores que este usuario sigue:": "Autoren, denen dieser Benutzer folgt:",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "Möchten Sie wirklich verwerfen, was Sie gerade schreiben?",
         "Español": "Spanisch", "English": "Englisch", "Deutsch": "Deutsch", "Français": "Französisch", "Italiano": "Italienisch", "Português": "Portugiesisch", "Română": "Rumänisch", "Svenska": "Schwedisch", "Norsk": "Norwegisch", "Dansk": "Dänisch", "Русский": "Russisch", "العربية": "Arabisch"
     },
     "it": {
@@ -1049,6 +1061,9 @@ TRADUCCIONES = {
         "{autor} está respaldando tu artículo:": "{autor} sta facendo il backup del tuo articolo:",
         "{autor} te ha empezado a seguir": "{autor} ha iniziato a seguirti",
         "{autor} te mencionó en:": "{autor} ti ha menzionato in:",
+        "Descartar": "Scarta",
+        "Autores que este usuario sigue:": "Autori seguiti da questo utente:",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "Sei sicuro di voler scartare ciò che stai scrivendo?",
         "Español": "Spagnolo", "English": "Inglese", "Deutsch": "Tedesco", "Français": "Francese", "Italiano": "Italiano", "Português": "Portoghese", "Română": "Rumeno", "Svenska": "Svedese", "Norsk": "Norvegese", "Dansk": "Danese", "Русский": "Russo", "العربية": "Arabo"
     },
     "pt": {
@@ -1243,6 +1258,9 @@ TRADUCCIONES = {
         "No hay nodos disponibles ofreciendo este artículo en este momento.\nIntenta actualizar la red o espera a que el autor se conecte.": "Nenhum nó está disponível no momento oferecendo este artigo.\nTente atualizar a rede ou aguarde o autor se conectar.", "No se pudo cambiar el idioma:\n{e}\n\nSe ha guardado el detalle en blog_state/blognet_errors.log": "Não foi possível mudar o idioma:\n{e}\n\nOs detalhes foram salvos em blog_state/blognet_errors.log", "No se pudo exportar:\n{e}": "Não foi possível exportar:\n{e}",
         "No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos).": "Não foi possível encontrar o artigo na rede (nem no autor nem nos backups).", "Para evitar el spam, solo puedes publicar un artículo cada 5 minutos.\nDebes esperar {minutos} minuto(s) más.\n\n¿Deseas guardar este texto como borrador mientras tanto?": "Para evitar spam, você só pode publicar um artigo a cada 5 minutos.\nVocê deve esperar mais {minutos} minuto(s).\n\nDeseja salvar este texto como rascunho enquanto isso?",
         "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.": "Você quer remover seu nome deste artigo?\nA rede respeitará sua decisão automaticamente.", "¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión.": "Você quer remover seu nome das etiquetas deste artigo?\nA rede respeitará sua decisão.", "¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red.": "Tem certeza de que deseja excluir este artigo permanentemente?\nUma ordem será enviada à rede.",
+        "Descartar": "Descartar",
+        "Autores que este usuario sigue:": "Autores que este usuário segue:",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "Tem certeza de que deseja descartar o que está escrevendo?",
         "Español": "Espanhol", "English": "Inglês", "Deutsch": "Alemão", "Français": "Francês", "Italiano": "Italiano", "Português": "Português", "Română": "Romeno", "Svenska": "Sueco", "Norsk": "Norueguês", "Dansk": "Dinamarquês", "Русский": "Russo", "العربية": "Árabe"
     },
     "ru": {
@@ -1628,6 +1646,9 @@ TRADUCCIONES = {
         "No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos).": "تعذر العثور على المقالة على الشبكة (لا عند المؤلف ولا في النسخ الاحتياطية).", "Para evitar el spam, solo puedes publicar un artículo cada 5 minutos.\nDebes esperar {minutos} minuto(s) más.\n\n¿Deseas guardar este texto como borrador mientras tanto?": "لمنع البريد العشوائي، يمكنك نشر مقالة واحدة فقط كل 5 دقائق.\nيجب عليك الانتظار {minutos} دقيقة (دقائق) أخرى.\n\nهل تريد حفظ هذا النص كمسودة في هذه الأثناء؟",
         "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.": "هل تريد إزالة اسمك من هذه المقالة؟\nستحترم الشبكة قرارك تلقائياً.", "¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión.": "هل تريد إزالة اسمك من وسوم هذه المقالة؟\nستحترم الشبكة قرارك.", "¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red.": "هل أنت متأكد أنك تريد حذف هذه المقالة نهائياً؟\nسيتم إرسال أمر إلى الشبكة.",
         "↩️ Responder": "↩️ رد", "Quitarme la etiqueta": "إزالة الوسم الخاص بي", "Traducciones": "ترجمات",
+        "Descartar": "تجاهل",
+        "Autores que este usuario sigue:": "المؤلفون الذين يتابعهم هذا المستخدم:",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "هل أنت متأكد أنك تريد تجاهل ما تكتبه؟",
         "Español": "الإسبانية", "English": "الإنجليزية", "Deutsch": "الألمانية", "Français": "الفرنسية", "Italiano": "الإيطالية", "Português": "البرتغالية", "Română": "الرومانية", "Svenska": "السويدية", "Norsk": "النرويجية", "Dansk": "الدنماركية", "Русский": "الروسية", "العربية": "العربية"
     },
     "no": {
@@ -1822,6 +1843,9 @@ TRADUCCIONES = {
         "No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos).": "Kunne ikke finne artikkelen i nettverket (verken hos forfatteren eller i sikkerhetskopier).", "Para evitar el spam, solo puedes publicar un artículo cada 5 minutos.\nDebes esperar {minutos} minuto(s) más.\n\n¿Deseas guardar este texto como borrador mientras tanto?": "For å unngå spam kan du bare publisere én artikkel hvert 5. minutt.\nDu må vente {minutos} minutt(er) til.\n\nVil du lagre denne teksten som et utkast i mellomtiden?",
         "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.": "Vil du fjerne navnet ditt fra denne artikkelen?\nNettverket vil automatisk respektere avgjørelsen din.", "¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión.": "Vil du fjerne navnet ditt fra taggene i denne artikkelen?\nNettverket vil respektere avgjørelsen din.", "¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red.": "Er du sikker på at du vil slette denne artikkelen permanent?\nEn ordre vil bli sendt til nettverket.",
         "Número en la serie (0 = auto):": "Nummer i serien (0 = auto):",
+        "Descartar": "Forkast",
+        "Autores que este usuario sigue:": "Forfattere denne brukeren følger:",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "Er du sikker på at du vil forkaste det du skriver?",
         "Español": "Spansk", "English": "Engelsk", "Deutsch": "Tysk", "Français": "Fransk", "Italiano": "Italiensk", "Português": "Portugisisk", "Română": "Rumensk", "Svenska": "Svensk", "Norsk": "Norsk", "Dansk": "Dansk", "Русский": "Russisk", "العربية": "Arabisk"
     },
     "sv": {
@@ -2016,6 +2040,9 @@ TRADUCCIONES = {
         "No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos).": "Kunde inte hitta artikeln i nätverket (varken hos författaren eller i säkerhetskopior).", "Para evitar el spam, solo puedes publicar un artículo cada 5 minutos.\nDebes esperar {minutos} minuto(s) más.\n\n¿Deseas guardar este texto como borrador mientras tanto?": "För att undvika spam kan du bara publicera en artikel var 5:e minut.\nDu måste vänta {minutos} minut(er) till.\n\nVill du spara den här texten som ett utkast under tiden?",
         "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.": "Vill du ta bort ditt namn från den här artikeln?\nNätverket respekterar automatiskt ditt beslut.", "¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión.": "Vill du ta bort ditt namn från taggarna i den här artikeln?\nNätverket respekterar ditt beslut.", "¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red.": "Är du säker på att du vill radera den här artikeln permanent?\nEn order skickas till nätverket.",
         "No puedes darle 'Me gusta' a tu propio artículo.": "Du kan inte 'Gilla' din egen artikel.",
+        "Descartar": "Förkasta",
+        "Autores que este usuario sigue:": "Författare denna användare följer:",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "Är du säker på att du vill förkasta det du skriver?",
         "Español": "Spanska", "English": "Engelska", "Deutsch": "Tyska", "Français": "Franska", "Italiano": "Italienska", "Português": "Portugisiska", "Română": "Rumänska", "Svenska": "Svenska", "Norsk": "Norska", "Dansk": "Danska", "Русский": "Ryska", "العربية": "Arabiska"
     },
     "da": {
@@ -2210,6 +2237,9 @@ TRADUCCIONES = {
         "No hay nodos disponibles ofreciendo este artículo en este momento.\nIntenta actualizar la red o espera a que el autor se conecte.": "Ingen noder er i øjeblikket tilgængelige for at tilbyde denne artikel.\nPrøv at opdatere netværket eller vent på, at forfatteren opretter forbindelse.", "No se pudo cambiar el idioma:\n{e}\n\nSe ha guardado el detalle en blog_state/blognet_errors.log": "Kunne ikke skifte sprog:\n{e}\n\nDetaljerne er gemt i blog_state/blognet_errors.log", "No se pudo exportar:\n{e}": "Kunne ikke eksportere:\n{e}",
         "No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos).": "Kunne ikke finde artiklen på netværket (hverken hos forfatteren eller i sikkerhedskopier).", "Para evitar el spam, solo puedes publicar un artículo cada 5 minutos.\nDebes esperar {minutos} minuto(s) más.\n\n¿Deseas guardar este texto como borrador mientras tanto?": "For at undgå spam kan du kun udgive én artikel hvert 5. minut.\nDu skal vente {minutos} minut(ter) mere.\n\nVil du gemme denne tekst som en kladde i mellemtiden?",
         "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.": "Vil du fjerne dit navn fra denne artikel?\nNetværket vil automatisk respektere din beslutning.", "¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión.": "Vil du fjerne dit navn fra tagsene i denne artikel?\nNetværket vil respektere din beslutning.", "¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red.": "Er du sikker på, at du vil slette denne artikel permanent?\nEn ordre vil blive sendt til netværket.",
+        "Descartar": "Kasser",
+        "Autores que este usuario sigue:": "Forfattere, som denne bruger følger:",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "Er du sikker på, at du vil kassere det, du skriver?",
         "Español": "Spansk", "English": "Engelsk", "Deutsch": "Tysk", "Français": "Fransk", "Italiano": "Italiensk", "Português": "Portugisisk", "Română": "Rumænsk", "Svenska": "Svensk", "Norsk": "Norsk", "Dansk": "Dansk", "Русский": "Russisk", "العربية": "Arabisk"
     },
     "ro": {
@@ -2364,6 +2394,9 @@ TRADUCCIONES = {
         "No hay nodos disponibles ofreciendo este artículo en este momento.\nIntenta actualizar la red o espera a que el autor se conecte.": "Nu există noduri disponibile care să ofere acest articol acum.\nÎncearcă să actualizezi rețeaua sau așteaptă ca autorul să se conecteze.", "No se pudo cambiar el idioma:\n{e}\n\nSe ha guardado el detalle en blog_state/blognet_errors.log": "Nu s-a putut schimba limba:\n{e}\n\nDetaliile au fost salvate în blog_state/blognet_errors.log", "No se pudo exportar:\n{e}": "Nu s-a putut exporta:\n{e}",
         "No se pudo encontrar el artículo en la red (ni en el autor ni en respaldos).": "Nu s-a putut găsi articolul pe rețea (nici la autor, nici în backup-uri).", "Para evitar el spam, solo puedes publicar un artículo cada 5 minutos.\nDebes esperar {minutos} minuto(s) más.\n\n¿Deseas guardar este texto como borrador mientras tanto?": "Pentru a evita spamul, poți publica doar un articol la fiecare 5 minute.\nTrebuie să aștepți încă {minutos} minut(e).\n\nVrei să salvezi acest text ca ciornă între timp?",
         "¿Quieres retirar tu nombre de este artículo?\nLa red respetará tu decisión automáticamente.": "Vrei să-ți elimini numele din acest articol?\nRețeaua va respecta automat decizia ta.", "¿Quieres retirar tu nombre de las etiquetas de este artículo?\nLa red respetará tu decisión.": "Vrei să-ți elimini numele din etichetele acestui articol?\nRețeaua va respecta decizia ta.", "¿Seguro que quieres borrar este artículo permanentemente?\nSe enviará una orden a la red.": "Ești sigur că vrei să ștergi definitiv acest articol?\nUn ordin va fi trimis către rețea.",
+        "Descartar": "Renunță",
+        "Autores que este usuario sigue:": "Autori pe care acest utilizator îi urmărește:",
+        "¿Seguro que quieres descartar lo que estás escribiendo?": "Ești sigur că vrei să renunți la ce scrii?",
         "Español": "Spaniolă", "English": "Engleză", "Deutsch": "Germană", "Français": "Franceză", "Italiano": "Italiană", "Português": "Portugheză", "Română": "Română", "Svenska": "Suedeză", "Norsk": "Norvegiană", "Dansk": "Daneză", "Русский": "Rusă", "العربية": "Arabă"
     },
 }

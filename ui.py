@@ -293,7 +293,6 @@ class BlogNetWindow(QMainWindow):
         self.tab_mi_espacio = QWidget()
         self.tab_autores = QWidget()
         self.tab_avisos = QWidget()
-        self.tab_colecciones = QWidget()
 
         self.tabs.addTab(self.tab_descubrir, self._t("Descubrir"))
         self.tabs.addTab(self.tab_leyendo, self._t("Leyendo"))
@@ -301,7 +300,6 @@ class BlogNetWindow(QMainWindow):
         self.tabs.addTab(self.tab_mi_espacio, self._t("Mi espacio"))
         self.tabs.addTab(self.tab_autores, self._t("Autores"))
         self.tabs.addTab(self.tab_avisos, self._t("Avisos"))
-        self.tabs.addTab(self.tab_colecciones, self._t("Colecciones de la comunidad"))
 
         self._construir_tab_descubrir()
         self._construir_tab_leyendo()
@@ -309,7 +307,6 @@ class BlogNetWindow(QMainWindow):
         self._construir_tab_mi_espacio()
         self._construir_tab_autores()
         self._construir_tab_avisos()
-        self._construir_tab_colecciones()
         
         self._cargar_datos_en_ui()
         
@@ -422,6 +419,37 @@ class BlogNetWindow(QMainWindow):
         if not autor_id or not serie_nombre: return
         self.tabs.setCurrentWidget(self.tab_autores)
         self._abrir_perfil_autor(autor_id, highlight_series=serie_nombre)
+
+    def _extraer_menciones(self, texto):
+        """Devuelve IDs de autores mencionados con @nombre.
+        Soporta nombres con espacios (@héctor rodríguez) y puntuación final (@héctor. / @héctor,).
+        Usa match contra los nombres conocidos en perfiles_autores, prefiriendo el más largo.
+        """
+        autores = self.datos_db.get("perfiles_autores", {})
+        autores_list = []
+        for autor_id, perfil in autores.items():
+            nombre = str(perfil.get("nombre", "")).strip()
+            if nombre:
+                autores_list.append((nombre, autor_id))
+        autores_list.sort(key=lambda x: len(x[0]), reverse=True)
+        
+        resultado = set()
+        texto_lower = texto.lower()
+        idx = 0
+        while True:
+            at_pos = texto_lower.find('@', idx)
+            if at_pos == -1:
+                break
+            for nombre, autor_id in autores_list:
+                nombre_lower = nombre.lower()
+                end = at_pos + 1 + len(nombre_lower)
+                if texto_lower[at_pos + 1:end] == nombre_lower:
+                    # Verificar que lo que sigue no forma parte de la palabra
+                    if end >= len(texto) or not (texto[end].isalnum() or texto[end] == '_'):
+                        resultado.add(autor_id)
+                        break
+            idx = at_pos + 1
+        return list(resultado)
 
     def _aplicar_estilo(self):
         # Actualizar el tamaño de fuente del editor de redacción
@@ -1341,6 +1369,11 @@ class BlogNetWindow(QMainWindow):
         self.btn_publicar.setStyleSheet("background-color: #005a9e; color: white; font-weight: bold; padding: 10px; border-radius: 4px;")
         self.btn_publicar.clicked.connect(self._publicar_articulo_ui)
         layout_izq.addWidget(self.btn_publicar)
+
+        self.btn_descartar = QPushButton(self._t("Descartar"))
+        self.btn_descartar.clicked.connect(self._descartar_redaccion)
+        layout_izq.addWidget(self.btn_descartar)
+
         self.lbl_contador_palabras = QLabel(self._t("Palabras: 0  ·  Caracteres: 0"))
         self.lbl_contador_palabras.setObjectName("lblContadorPalabras")
         layout_izq.addWidget(self.lbl_contador_palabras)
@@ -2021,19 +2054,16 @@ class BlogNetWindow(QMainWindow):
                     self.network.enviar_tag_notification(autor_id, notif)
 
         # --- Detectar menciones con @ en el texto ---
-        menciones = re.findall(r'@(\w+)', texto_plano)
-        for mencion in set(menciones):
-            mencion_limpia = mencion.strip().lower()
-            for autor_id, perfil in self.datos_db.get("perfiles_autores", {}).items():
-                nombre_autor = perfil.get("nombre", "").strip().lower()
-                if nombre_autor and mencion_limpia == nombre_autor and autor_id != self.network.local_id:
-                    notif = {
-                        "articulo_id": articulo_id, "titulo": titulo,
-                        "autor": self.network.local_id, 
-                        "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")),
-                        "es_mencion": True
-                    }
-                    self.network.enviar_tag_notification(autor_id, notif)
+        for autor_id in self._extraer_menciones(texto_plano):
+            if autor_id == self.network.local_id:
+                continue
+            notif = {
+                "articulo_id": articulo_id, "titulo": titulo,
+                "autor": self.network.local_id, 
+                "autor_nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")),
+                "es_mencion": True
+            }
+            self.network.enviar_tag_notification(autor_id, notif)
         
         # Actualizar el timestamp del último post para el anti-spam
         if not es_edicion:
@@ -2078,6 +2108,49 @@ class BlogNetWindow(QMainWindow):
         self.combo_idioma_edicion.blockSignals(False)
         
         self.texto_redactar.clear()
+
+    def _descartar_redaccion(self):
+        tiene_contenido = (self.entrada_titulo_ui.text().strip() or
+                           self.texto_redactar.toPlainText().strip())
+        if tiene_contenido:
+            reply = QMessageBox.question(
+                self, self._t("Descartar"),
+                self._t("¿Seguro que quieres descartar lo que estás escribiendo?"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+        
+        self.editando_id = None
+        self.coleccion_actual = None
+        self.indice_coleccion = 0
+        self.respondiendo_a = None
+        self.versiones_traduccion = {}
+        self.idioma_edicion_actual = "original"
+        self.html_original_edicion = None
+        self.titulo_original_edicion = None
+        self.serie_original_edicion = None
+        self.serie_num_original = 0
+        
+        self.entrada_titulo_ui.clear()
+        self.entrada_etiquetas_ui.clear()
+        self.entrada_serie_ui.setCurrentText("")
+        if hasattr(self, 'entrada_serie_num_ui'):
+            self.entrada_serie_num_ui.setValue(0)
+        self.texto_redactar.clear()
+        
+        self.entrada_titulo_ui.setPlaceholderText(self._t("Título:"))
+        self.btn_publicar.setText(self._t("Publicar artículo"))
+        
+        idioma_orig = self.combo_idioma_publicar.currentText()
+        self.combo_idioma_edicion.blockSignals(True)
+        self.combo_idioma_edicion.clear()
+        self.combo_idioma_edicion.addItem(f"{idioma_orig} ({self._t('Original')})", "original")
+        self.combo_idioma_edicion.setCurrentIndex(0)
+        self.combo_idioma_edicion.blockSignals(False)
+        
+        self._poblar_series_existentes()
+        self._forzar_tamano_redactar()
 
     def _preparar_respuesta(self):
         if not self.articulo_actual:
@@ -2300,7 +2373,6 @@ class BlogNetWindow(QMainWindow):
         self.tabs.setTabText(3, self._t("Mi espacio"))
         self.tabs.setTabText(4, self._t("Autores"))
         self.tabs.setTabText(5, self._t("Avisos"))
-        self.tabs.setTabText(6, self._t("Colecciones de la comunidad"))
         self.btn_tema.setText(self._t("Modo Oscuro") if not self.is_dark_mode else self._t("Modo Claro"))
         if hasattr(self, 'lbl_colecciones_header'):
             self.lbl_colecciones_header.setText(self._t("<b>📚 Colecciones de la comunidad</b>"))
@@ -2451,7 +2523,8 @@ class BlogNetWindow(QMainWindow):
             perfil_data = {
                 "nombre": self.datos_db["config"]["nombre_usuario"],
                 "descripcion": self.datos_db["config"]["mi_descripcion"],
-                "horario": self.datos_db["config"]["mi_horario"]
+                "horario": self.datos_db["config"]["mi_horario"],
+                "autores_seguidos": self.datos_db["config"].get("autores_seguidos", [])
             }
             self.network.publicar_perfil(perfil_data)
             
@@ -2510,7 +2583,7 @@ class BlogNetWindow(QMainWindow):
         self.tabla_articulos_autor_ui.cellDoubleClicked.connect(self._abrir_articulo_desde_tabla_autor)
         layout_izq.addWidget(self.tabla_articulos_autor_ui, stretch=1)
 
-        layout_izq.addWidget(QLabel(self._t("Autores seguidos:")))
+        layout_izq.addWidget(QLabel(self._t("Autores que este usuario sigue:")))
         self.lista_autores_seguidos_ui = QListWidget()
         self.lista_autores_seguidos_ui.itemDoubleClicked.connect(self._abrir_autor_desde_lista)
         layout_izq.addWidget(self.lista_autores_seguidos_ui, stretch=1)
@@ -2610,15 +2683,15 @@ class BlogNetWindow(QMainWindow):
             self.abrir_articulo(candidates[0])
 
     def _poblar_lista_autores_seguidos(self):
-        if not hasattr(self, 'lista_autores_seguidos_ui'): return
-        self.lista_autores_seguidos_ui.clear()
-        if hasattr(self, 'lista_autores_seguidos_mi_espacio'):
-            self.lista_autores_seguidos_mi_espacio.clear()
+        # Solo puebla la lista de "Mi espacio". La lista de la pestaña "Autores"
+        # se puebla según el autor que se esté viendo (ver _poblar_seguidos_de_autor).
+        if not hasattr(self, 'lista_autores_seguidos_mi_espacio'):
+            return
+        self.lista_autores_seguidos_mi_espacio.clear()
         
         seguidos = self.datos_db["config"].get("autores_seguidos", [])
         respaldados = self.datos_db["config"].get("autores_respaldados", [])
         
-        # Obtener la fecha del último artículo de cada autor para ordenar
         autores_con_fecha = []
         for autor_id in seguidos:
             ultimo_ts = 0
@@ -2630,7 +2703,6 @@ class BlogNetWindow(QMainWindow):
                     except: pass
             autores_con_fecha.append((autor_id, ultimo_ts))
             
-        # Ordenar por fecha de publicación (más reciente primero)
         autores_con_fecha.sort(key=lambda x: x[1], reverse=True)
         
         for autor_id, _ in autores_con_fecha:
@@ -2639,13 +2711,32 @@ class BlogNetWindow(QMainWindow):
                 nombre = self.datos_db["perfiles_autores"][autor_id].get("nombre", self._t("Desconocido"))
             
             prefix = "🖫 " if autor_id in respaldados else "👤 "
+            item2 = QListWidgetItem(f"{prefix} {nombre}")
+            item2.setData(Qt.ItemDataRole.UserRole, autor_id)
+            self.lista_autores_seguidos_mi_espacio.addItem(item2)
+
+    def _poblar_seguidos_de_autor(self, autor_id):
+        """Puebla la lista 'Autores que este usuario sigue' de la pestaña Autores."""
+        if not hasattr(self, 'lista_autores_seguidos_ui'):
+            return
+        self.lista_autores_seguidos_ui.clear()
+        
+        if self.network and autor_id == self.network.local_id:
+            seguidos = self.datos_db["config"].get("autores_seguidos", [])
+            respaldados = self.datos_db["config"].get("autores_respaldados", [])
+        else:
+            perfil = self.datos_db.get("perfiles_autores", {}).get(autor_id, {})
+            seguidos = perfil.get("autores_seguidos", [])
+            respaldados = []
+        
+        for seg_id in seguidos:
+            nombre = self._t("Desconocido")
+            if seg_id in self.datos_db.get("perfiles_autores", {}):
+                nombre = self.datos_db["perfiles_autores"][seg_id].get("nombre", self._t("Desconocido"))
+            prefix = "🖫 " if seg_id in respaldados else "👤 "
             item = QListWidgetItem(f"{prefix} {nombre}")
-            item.setData(Qt.ItemDataRole.UserRole, autor_id)
+            item.setData(Qt.ItemDataRole.UserRole, seg_id)
             self.lista_autores_seguidos_ui.addItem(item)
-            if hasattr(self, 'lista_autores_seguidos_mi_espacio'):
-                item2 = QListWidgetItem(f"{prefix} {nombre}")
-                item2.setData(Qt.ItemDataRole.UserRole, autor_id)
-                self.lista_autores_seguidos_mi_espacio.addItem(item2)
 
     def _dejar_de_respaldar(self):
         autor_id = getattr(self, 'autor_perfil_actual', None)
@@ -2773,6 +2864,7 @@ class BlogNetWindow(QMainWindow):
                     self.tabla_colecciones_autor_ui.selectRow(r)
                     self.tabla_colecciones_autor_ui.scrollToItem(it)
                     break
+        self._poblar_seguidos_de_autor(autor_id)
 
     def _construir_tab_avisos(self):
         layout = QVBoxLayout(self.tab_avisos)
@@ -2839,6 +2931,8 @@ class BlogNetWindow(QMainWindow):
         self._actualizar_paginacion_colecciones()
 
     def _actualizar_paginacion_colecciones(self):
+        if not hasattr(self, 'layout_colecciones'):
+            return
         # Limpiar el layout
         for i in reversed(range(self.layout_colecciones.count())):
             widget = self.layout_colecciones.itemAt(i).widget()
@@ -3458,9 +3552,19 @@ class BlogNetWindow(QMainWindow):
             "tipo": tipo
         })
         
-        # --- LA MAGIA PARA QUE SEA INSTANTÁNEO (Como en Alfa) ---
+        # 5. Republicar el perfil para que otros vean nuestra lista actualizada
+        if self.network:
+            self.network.publicar_perfil({
+                "nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")),
+                "descripcion": self.datos_db["config"].get("mi_descripcion", ""),
+                "horario": self.datos_db["config"].get("mi_horario", ""),
+                "autores_seguidos": self.datos_db["config"].get("autores_seguidos", [])
+            })
+        
         self._poblar_listas_laterales()
         self._poblar_lista_autores_seguidos()
+        if getattr(self, 'autor_perfil_actual', None):
+            self._poblar_seguidos_de_autor(self.autor_perfil_actual)
 
     def _seguir_autor_actual(self):
         self._logica_seguir(respaldar=False)
@@ -3483,7 +3587,17 @@ class BlogNetWindow(QMainWindow):
             self.datos_db["config"]["autores_respaldados"].remove(autor_id)
             if self.db: self.db.guardar_kv("autores_respaldados", self.datos_db["config"]["autores_respaldados"])
 
+        if self.network:
+            self.network.publicar_perfil({
+                "nombre": self.datos_db["config"].get("nombre_usuario", self._t("Anónimo")),
+                "descripcion": self.datos_db["config"].get("mi_descripcion", ""),
+                "horario": self.datos_db["config"].get("mi_horario", ""),
+                "autores_seguidos": self.datos_db["config"].get("autores_seguidos", [])
+            })
         self._poblar_listas_laterales()
+        self._poblar_lista_autores_seguidos()
+        if getattr(self, 'autor_perfil_actual', None):
+            self._poblar_seguidos_de_autor(self.autor_perfil_actual)
         QMessageBox.information(self, self._t("Hecho"), self._t("Has dejado de seguir/respaldar a este autor."))
 
     def recibir_nuevo_articulo(self, art):
@@ -3910,6 +4024,23 @@ class BlogNetWindow(QMainWindow):
             self.lbl_titulo_lectura.setText(self._t("Doble clic para leer"))
             self.articulo_actual = None
 
+    def _coincide_idioma(self, articulo, idioma_filtro_name):
+        """idioma_filtro_name es un nombre canónico de IDIOMAS, p.ej. 'English'."""
+        codigo_filtro = next((cod for cod, nom in MAPEO_IDIOMAS.items()
+                              if nom == idioma_filtro_name), None)
+        idioma_articulo = articulo.get("idioma", "Español")
+        if idioma_articulo == idioma_filtro_name:
+            return True
+        if codigo_filtro and idioma_articulo == codigo_filtro:
+            return True
+        versiones = articulo.get("versiones", {})
+        for cod in versiones.keys():
+            if MAPEO_IDIOMAS.get(cod, cod) == idioma_filtro_name:
+                return True
+            if cod == codigo_filtro:
+                return True
+        return False
+
     def actualizar_paginacion(self):
         for i in reversed(range(self.layout_tarjetas.count())): 
             widget = self.layout_tarjetas.itemAt(i).widget()
@@ -3922,7 +4053,7 @@ class BlogNetWindow(QMainWindow):
         if self.filtro_categoria_actual != "Todas" and self.filtro_categoria_actual != self._t("Todas"):
             art_filtrados = [a for a in art_filtrados if a.get("tematica") == self.filtro_categoria_actual]
         if self.filtro_idioma_actual != "Todos los idiomas" and self.filtro_idioma_actual != self._t("Todos los idiomas"):
-            art_filtrados = [a for a in art_filtrados if a.get("idioma", "Español") == self.filtro_idioma_actual]
+            art_filtrados = [a for a in art_filtrados if self._coincide_idioma(a, self.filtro_idioma_actual)]
         if self.filtro_etiqueta_actual:
             busqueda = self.filtro_etiqueta_actual.lower()
             def coincide(articulo):

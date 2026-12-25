@@ -185,11 +185,13 @@ class NetworkManager(QObject):
                         return
                     self.datos_db["perfiles_autores"][anuncio["autor"]] = {
                         "nombre": anuncio.get("nombre", ""),
-                        "descripcion": anuncio.get("descripcion", ""),
+                       "descripcion": anuncio.get("descripcion", ""),
                         "horario": anuncio.get("horario", ""),
-                        "utc_offset": anuncio.get("utc_offset", 0.0),
-                        "llave_publica": anuncio.get("llave") # <-- NUEVO
+                       "utc_offset": anuncio.get("utc_offset", 0.0),
+                       "llave_publica": anuncio.get("llave"),
+                        "autores_seguidos": anuncio.get("autores_seguidos", [])
                     }
+
                     self.nuevo_articulo_recibido.emit({"is_profile_update": True, "data": anuncio})
                 return
                 
@@ -496,6 +498,7 @@ class NetworkManager(QObject):
     def publicar_perfil(self, perfil):
         def _enviar():
             msg = perfil.copy()
+            msg.setdefault("autores_seguidos", [])
             msg["autor"] = self.local_id
             msg["llave"] = self.llave_publica
             msg["firma"] = self._firmar_mensaje(msg)
@@ -732,7 +735,13 @@ class NetworkManager(QObject):
     def publicar_follow_ping(self, autor_id, nombre_seguidor):
         def _enviar():
             try:
-                datos_firma = {"peer": self.local_id, "nombre": nombre_seguidor, "tipo": "seguir"}
+                if isinstance(nombre_seguidor, dict):
+                    nombre = nombre_seguidor.get("nombre", "Anónimo")
+                    tipo = nombre_seguidor.get("tipo", "seguir")
+                else:
+                    nombre = nombre_seguidor
+                    tipo = "seguir"
+                datos_firma = {"peer": self.local_id, "nombre": nombre, "tipo": tipo}
                 payload = datos_firma.copy()
                 payload["llave"] = self.llave_publica
                 payload["firma"] = self._firmar_mensaje(datos_firma)
