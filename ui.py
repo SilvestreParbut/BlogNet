@@ -2378,8 +2378,10 @@ class BlogNetWindow(QMainWindow):
             self.lbl_colecciones_header.setText(self._t("<b>📚 Colecciones de la comunidad</b>"))
         if hasattr(self, 'lbl_colecciones_desc'):
             self.lbl_colecciones_desc.setText(self._t("Explora las colecciones temáticas creadas por otros usuarios. Cada colección es una recomendación de lecturas."))
-        self.btn_col_ant.setText(self._t("◀ Anterior"))
-        self.btn_col_sig.setText(self._t("Siguiente ▶"))
+        if hasattr(self, 'btn_col_ant'):
+            self.btn_col_ant.setText(self._t("◀ Anterior"))
+        if hasattr(self, 'btn_col_sig'):
+            self.btn_col_sig.setText(self._t("Siguiente ▶"))
         self._actualizar_paginacion_colecciones()
         if hasattr(self, 'lbl_colecciones_header'):
             self.lbl_colecciones_header.setText(self._t("<b>📚 Colecciones de la comunidad</b>"))
