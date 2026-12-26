@@ -55,6 +55,9 @@ class NetworkManager(QObject):
         self.node.enable_json()
         self.node.enable_dht()
         self.node.enable_mdns()
+        self.node.enable_port_mapping()
+        self.node.enable_hole_punch()
+        self.node.enable_relay()
         
         try:
             self.node.on_peer_connected(self._al_conectar_peer)
