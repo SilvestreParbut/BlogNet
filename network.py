@@ -157,7 +157,28 @@ class NetworkManager(QObject):
                 # Suscribirse a topics
                 await self._subscribe_topics()
 
+                # Conectar a bootstrap nodes públicos de IPFS (para descubrimiento DHT)
+                nursery.start_soon(self._connect_bootstrap)
+
                 await trio.sleep_forever()
+
+    async def _connect_bootstrap(self):
+        """Conecta a los bootstrap nodes públicos de IPFS para entrar en el DHT."""
+        from libp2p.peer.peerinfo import info_from_p2p_addr
+        bootstrap_addrs = [
+            "/dnsaddr/bootstrap.libp2p.io/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN",
+            "/dnsaddr/bootstrap.libp2p.io/p2p/QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa",
+            "/dnsaddr/bootstrap.libp2p.io/p2p/QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb",
+            "/dnsaddr/bootstrap.libp2p.io/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt",
+        ]
+        for addr_str in bootstrap_addrs:
+            try:
+                addr = Multiaddr(addr_str)
+                info = info_from_p2p_addr(addr)
+                await self._host.connect(info)
+                print(f"🔗 Conectado a bootstrap: {addr_str[:60]}...")
+            except Exception as e:
+                print(f"⚠️ Bootstrap {addr_str[:60]}... falló: {e}")
 
     async def _subscribe_topics(self):
         mes_actual = datetime.datetime.now().strftime("%Y-%m")
@@ -232,7 +253,11 @@ class NetworkManager(QObject):
                 await self._pubsub.publish(topic, json.dumps(anuncio_ligero).encode())
             except Exception as e:
                 print(f"Error publicando: {e}")
-        asyncio.run_coroutine_threadsafe(_pub(), self._trio_token)
+        if self._trio_token:
+            try:
+                trio.from_thread.run(_pub, trio_token=self._trio_token)
+            except Exception as e:
+                print(f"Error enviando a trio: {e}")
 
     def pedir_articulo(self, articulo_id, autor_id, es_respaldo=False):
         async def _pedir():
@@ -241,7 +266,11 @@ class NetworkManager(QObject):
                 await self._pubsub.publish("blog:actividad", json.dumps(payload).encode())
             except Exception as e:
                 print(f"Error pidiendo artículo: {e}")
-        asyncio.run_coroutine_threadsafe(_pedir(), self._trio_token)
+        if self._trio_token:
+            try:
+                trio.from_thread.run(_pedir, trio_token=self._trio_token)
+            except Exception as e:
+                print(f"Error enviando a trio: {e}")
 
     def sincronizar_red(self):
         async def _sync():
@@ -250,7 +279,11 @@ class NetworkManager(QObject):
                 await self._pubsub.publish("blog:actividad", json.dumps(payload).encode())
             except Exception as e:
                 print(f"Error en sync: {e}")
-        asyncio.run_coroutine_threadsafe(_sync(), self._trio_token)
+        if self._trio_token:
+            try:
+                trio.from_thread.run(_sync, trio_token=self._trio_token)
+            except Exception as e:
+                print(f"Error enviando a trio: {e}")
 
     def obtener_ip_local(self):
         try:
