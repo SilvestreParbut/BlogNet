@@ -46,6 +46,7 @@ jobs:
             --hidden-import PyQt6.sip \
             --collect-all nacl --collect-all PyQt6 --collect-all qtawesome --collect-all librats_py \
             --collect-all libp2p --collect-all trio --collect-all multiaddr --collect-submodules libp2p \
+            --collect-all coincurve --collect-all cffi --hidden-import=_cffi_backend \
             main.py
 
       # ---------- Empaquetado .deb ----------
